@@ -201,6 +201,6 @@ def show_community_contract_results(
 
 def show_reference_results(community, model, members, imports, exports):
     """Display member results followed by community results."""
-    member_results = member_results(community, members, imports, exports)
-    community_results = show_community_results(community, model, imports, member_results)
-    return member_results, community_results
+    results_by_member = member_results(community, members, imports, exports)
+    community_results = show_community_results(community, model, imports, results_by_member)
+    return results_by_member, community_results
