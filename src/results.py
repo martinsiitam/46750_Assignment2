@@ -1,206 +1,77 @@
-"""Result calculations and display for Assignment 2."""
+"""Printing of DispatchResult objects (metrics are computed in src/models/dispatch.py)."""
+from __future__ import annotations
+
+from src.models.dispatch import DispatchResult
 
 
-def member_results(community, members, imports, exports, grid_costs=None):
-    """Show individual consumer results for the reference model."""
+def print_result(result: DispatchResult) -> None:
+    """Print the member table and the community summary of one solved configuration."""
+    s, mem = result.summary, result.members
+    shared = "internal_payment" in mem.columns
+    pay_col, pay_label = ("internal_payment", "Payment") if shared else ("grid_cost", "Grid cost")
 
-    results = {}
-
-    print("\n========== MEMBER RESULTS ==========")
-    print(
-        f"{'Member':<10} {'Load':>8} {'PV':>8} "
-        f"{'Import':>8} {'Export':>8} "
-        f"{'Local cost':>12} {'Grid cost':>12} {'Total cost':>12}"
-    )
-    print("-" * 92)
-
-    for data in community.members:
-        n = data.consumer_id
-        T = range(data.n_hours)
-
-        member = members[n]
-
-        # Daily energy (1-hour intervals)
-        load = sum(member.var["load"][t].X for t in T)
-        pv = sum(member.var["pv"][t].X for t in T)
-        imp = sum(imports[n][t].X for t in T)
-        exp = sum(exports[n][t].X for t in T)
-
-        # Local cost: discomfort + PV production
-        local_cost = member.local_cost.getValue()
-
-        # Grid cost: imports minus export revenue
-        if grid_costs is None:
-            # Reference model: full tariffs
-            grid_cost = sum(
-                (data.energy_price[t] + data.import_tariff)
-                * imports[n][t].X
-                - (data.energy_price[t] - data.export_tariff)
-                * exports[n][t].X
-                for t in T
-            )
-        else:
-            # Individual contracts: use the bill from the solved model
-            grid_cost = grid_costs[n]
-
-        total_cost = local_cost + grid_cost
-
-        results[n] = {
-            "load": load,
-            "pv": pv,
-            "import": imp,
-            "export": exp,
-            "local_cost": local_cost,
-            "grid_cost": grid_cost,
-            "total_cost": total_cost,
-        }
-
-        print(
-            f"{n:<10} {load:>8.2f} {pv:>8.2f} "
-            f"{imp:>8.2f} {exp:>8.2f} "
-            f"{local_cost:>12.2f} {grid_cost:>12.2f} {total_cost:>12.2f}"
-        )
-
-    print("\nEnergy: kWh | Costs: DKK")
-
-    return results
-
-
-def show_community_results(community, model, imports, member_results):
-    """Show aggregate results for the reference model."""
-
-    T = range(community.members[0].n_hours)
-    cap = community.contract.capacity_limit_kW
-
-    # Aggregate gross imports
-    hourly_import = [sum(imports[n][t].X for n in imports) for t in T]
-
-    # Exceedance of the DSO cap
-    exceedance = [max(0.0, hourly_import[t] - cap[t]) for t in T]
-
-    results = {
-        "total_cost": -model.ObjVal,
-        "total_surplus": model.ObjVal,
-        "daily_import": sum(hourly_import),
-        "daily_export": sum(r["export"] for r in member_results.values()),
-        "peak_import": max(hourly_import),
-        "hours_above_cap": sum(x > 1e-4 for x in exceedance),
-        "energy_above_cap": sum(exceedance),
-    }
-
-    # Verify that individual costs sum to the model objective
-    member_cost = sum(r["total_cost"] for r in member_results.values())
-
-    if abs(member_cost - results["total_cost"]) > 1e-4:
-        raise ValueError("Member costs do not match the model objective.")
-
-    print("\n========== COMMUNITY RESULTS ==========")
-    print(f"Total cost:          {results['total_cost']:.2f} DKK")
-    print(f"Total surplus:       {results['total_surplus']:.2f} DKK")
-    print(f"Daily gross imports: {results['daily_import']:.2f} kWh")
-    print(f"Daily gross exports: {results['daily_export']:.2f} kWh")
-    print(f"Peak gross import:   {results['peak_import']:.2f} kW")
-    print(f"Hours above cap:     {results['hours_above_cap']}")
-    print(f"Energy above cap:    {results['energy_above_cap']:.2f} kWh")
-
-    return results
-
-
-def show_community_contract_results(
-    community, model, members, imports, exports, grid_cost, prices
-):
-    """Display member settlement and shared-meter results for model C."""
-
-    T = range(community.members[0].n_hours)
-    dt = 1.0
-    member_results = {}
-
-    print("\nQuestion 1 - Community Contract C")
-    print("\n========== MEMBER RESULTS ==========")
-
-    header = (
-        f"{'Member':<10} {'Load':>8} {'PV':>8} {'Net energy':>12} "
-        f"{'Local cost':>12} {'Payment':>12} {'Total cost':>12}"
-    )
+    print(f"\n========== MODEL {result.name}: MEMBER RESULTS ==========")
+    header = (f"{'Member':<10} {'Load':>8} {'PV':>8} {'Import':>8} {'Export':>8} {'Net':>8} "
+              f"{'Local cost':>11} {pay_label:>10} {'Total cost':>11}")
     print(header)
     print("-" * len(header))
+    for n, r in mem.iterrows():
+        print(f"{n:<10} {r['load']:>8.2f} {r['pv']:>8.2f} {r['import']:>8.2f} {r['export']:>8.2f} "
+              f"{r['net_energy']:>8.2f} {r['local_cost']:>11.2f} {r[pay_col]:>10.2f} {r['total_cost']:>11.2f}")
+    print("Energy: kWh | Costs: DKK" + (" | Payment > 0: paid to the manager" if shared else ""))
+    if shared:
+        print("Import/Export of a member behind a shared meter: positive/negative part of its net consumption.")
 
-    for data in community.members:
-        n = data.consumer_id
-        member = members[n]
-        net_load = {t: member.net_load[t].getValue() for t in T}
-
-        load = sum(dt * member.var["load"][t].X for t in T)
-        pv = sum(dt * member.var["pv"][t].X for t in T)
-        net_energy = sum(dt * net_load[t] for t in T)
-
-        local_cost = member.local_cost.getValue()
-        payment = sum(dt * prices[t] * net_load[t] for t in T)
-        total_cost = local_cost + payment
-
-        member_results[n] = {
-            "load": load,
-            "pv": pv,
-            "net_energy": net_energy,
-            "local_cost": local_cost,
-            "internal_payment": payment,
-            "total_cost": total_cost,
-        }
-
-        print(
-            f"{n:<10} {load:>8.2f} {pv:>8.2f} {net_energy:>12.2f} "
-            f"{local_cost:>12.2f} {payment:>12.2f} {total_cost:>12.2f}"
-        )
-
-    print("\nEnergy: kWh | Costs and payments: DKK")
-    print("Positive payment: paid to manager. Negative payment: received.")
-
-    # Community accounting
-    local_total = sum(r["local_cost"] for r in member_results.values())
-
-    total_payments = sum(r["internal_payment"] for r in member_results.values())
-
-    total_cost = local_total + grid_cost
-    manager_budget = total_payments - grid_cost
-
-    # Check the reconstructed economic cost against the objective.
-    if abs(total_cost + model.ObjVal) > 1e-4:
-        raise ValueError("Community costs do not match the model objective.")
-
-    exceedance = [max(0.0, imports[t].X - community.contract.capacity_limit_kW[t]) for t in T]
-
-    community_results = {
-        "total_cost": total_cost,
-        "total_surplus": model.ObjVal,
-        "local_cost": local_total,
-        "grid_cost": grid_cost,
-        "internal_payments": total_payments,
-        "manager_budget": manager_budget,
-        "daily_import": sum(dt * imports[t].X for t in T),
-        "daily_export": sum(dt * exports[t].X for t in T),
-        "peak_import": max(imports[t].X for t in T),
-        "hours_above_cap": sum(x > 1e-4 for x in exceedance),
-        "energy_above_cap": dt * sum(exceedance),
-    }
-
-    print("\n========== COMMUNITY RESULTS ==========")
-    print(f"Total economic cost:   {total_cost:.2f} DKK")
-    print(f"Total surplus:         {model.ObjVal:.2f} DKK")
-    print(f"Total local cost:      {local_total:.2f} DKK")
-    print(f"External grid bill:    {grid_cost:.2f} DKK")
-    print(f"Net member payments:   {total_payments:.2f} DKK")
-    print(f"Manager budget:        {manager_budget:.2f} DKK")
-    print(f"Daily grid imports:    {community_results['daily_import']:.2f} kWh")
-    print(f"Daily grid exports:    {community_results['daily_export']:.2f} kWh")
-    print(f"Peak grid import:      {community_results['peak_import']:.2f} kW")
-    print(f"Hours above cap:       {community_results['hours_above_cap']}")
-    print(f"Energy above cap:      {community_results['energy_above_cap']:.2f} kWh")
-
-    return member_results, community_results
+    print(f"\n========== MODEL {result.name}: COMMUNITY RESULTS ==========")
+    if result.config.contract == "none":
+        print(f"Contract terms:        none (full tariffs); feeder cap for reference = {s['cap_kW']:.2f} kW")
+    else:
+        print(f"Contract terms:        beta = {s['beta']:.2f}, alpha = {s['alpha']:.1f} DKK/kWh, "
+              f"cap = {s['cap_kW']:.2f} kW (scale {s['cap_scale']:.2f}, {result.config.cap} cap)")
+    print(f"Total economic cost:   {s['total_cost']:.2f} DKK")
+    print(f"  local cost:          {s['local_cost']:.2f} DKK")
+    print(f"  grid bill:           {s['grid_bill']:.2f} DKK")
+    if shared:
+        print(f"Net member payments:   {s['payments']:.2f} DKK")
+        print(f"Manager budget:        {s['manager_budget']:.2f} DKK (payments - grid bill)")
+    print(f"Daily grid imports:    {s['daily_import']:.2f} kWh")
+    print(f"Daily grid exports:    {s['daily_export']:.2f} kWh")
+    print(f"Peak grid import:      {s['peak_import']:.2f} kW")
+    print(f"Hours above cap:       {s['hours_above_cap']}  "
+          f"(aggregate import at/above the community cap in {s['hours_at_or_above_community_cap']} h)")
+    if "hours_shared_cap_binding" in s:
+        print(f"Shared cap binding:    {s['hours_shared_cap_binding']} h")
+    if "member_hours_individual_cap_binding" in s:
+        print(f"Individual caps:       binding in {s['member_hours_individual_cap_binding']} member-hours; "
+              f"at least one member's cap binds in {s['hours_any_individual_cap_binding']} h")
+    print(f"Energy above cap:      {s['energy_above_cap']:.2f} kWh (max {s['max_exceedance']:.2f} kW)")
+    print(f"Solve: {s['solve_time_s']:.3f} s, {s['n_vars']} variables, {s['n_constrs']} constraints")
 
 
-def show_reference_results(community, model, members, imports, exports):
-    """Display member results followed by community results."""
-    results_by_member = member_results(community, members, imports, exports)
-    community_results = show_community_results(community, model, imports, results_by_member)
-    return results_by_member, community_results
+def print_sweep(res) -> None:
+    """Compact console view of a contract sweep (src/experiments.py::SweepResult): R/I/C side by side per value."""
+    import pandas as pd
+
+    t = res.table
+    wide = t.pivot(index="value", columns="model",
+                   values=["total_cost", "energy_above_cap", "peak_import"]).sort_index()
+    wide.columns = [f"{metric}_{m}" for metric, m in wide.columns]
+    c = t[t["model"] == "C"].set_index("value").sort_index()
+    for col in ("manager_budget", "n_IR_R", "n_IR_I"):
+        if col in c:
+            wide[f"{col}_C"] = c[col]
+    keep = [f"total_cost_{m}" for m in ("R", "I", "C")] + [f"energy_above_cap_{m}" for m in ("R", "I", "C")] \
+        + [f"peak_import_{m}" for m in ("R", "I", "C")] + [k for k in ("manager_budget_C", "n_IR_R_C", "n_IR_I_C") if k in wide]
+    pd.set_option("display.width", 200)
+    print(f"\n========== Q1 SWEEP '{res.spec.name}' over {res.spec.param} "
+          f"(base {res.spec.base_value}; {res.community}, {res.day}) ==========")
+    print("cost = total economic cost (DKK); above = energy above the cap (kWh); peak (kW); n_IR = members not worse off")
+    print(wide[[k for k in keep if k in wide]].round(2).to_string())
+    print("\nThresholds (bisected between the bracketing grid points; always/never = no change on the grid):")
+    for _, b in res.breakevens.iterrows():
+        if pd.isna(b["value"]):
+            print(f"  {b['model']}: {b['event']}: {b['direction']} on the grid")
+        else:
+            print(f"  {b['model']}: {b['event']}: {b['direction']} at {res.spec.param} ~ {b['value']:.3f} "
+                  f"(bracket [{b['lower']:.4f}, {b['upper']:.4f}]; holds at {b['holds_at']:.4f}, "
+                  f"fails at {b['fails_at']:.4f})")

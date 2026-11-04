@@ -26,7 +26,9 @@ experiment**.
 | [docs/PLAN.md](docs/PLAN.md) | Status board and task list per question | Always, first |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Modelling choices and their justification (graded!) | Before changing any formulation |
 | [docs/RESULTS.md](docs/RESULTS.md) | Registry: every number/figure in the report ↔ command that produces it | Before and after running experiments |
-| [docs/LOG.md](docs/LOG.md) | Append-only session log | Skim the last entries at session start |
+| [docs/LOG.md](docs/LOG.md) | Append-only session log (also records closed review findings) | Skim the last entries at session start |
+| [docs/REVIEW.md](docs/REVIEW.md) | **Open** review findings only (rules in §5) | Before fixing review findings, and after a review |
+| [CODE_IMPROVEMENTS.md](CODE_IMPROVEMENTS.md) | Code-quality review: improvement steps for later | Before refactoring, and before writing new modules |
 | [docs/NOTATION.md](docs/NOTATION.md) | Symbols used in the report ↔ names in the code | When writing LaTeX or naming variables |
 | `assignment2_46750.pdf` | Full official assignment text | When ASSIGNMENT.md is not detailed enough |
 | `README_initial.md` | Starter-package README (data formats, loader API, scenario generator) | When touching data loading or scenarios |
@@ -38,12 +40,16 @@ main.py                    CLI entry point: python main.py --question <name> [--
 src/data_loader.py         Starter code (given): load_community() -> CommunityData (members = InputData, contract)
 src/scenario_generation.py Starter code (given): Q3 scenario draws; use as is, report every seed
 src/models/member.py       MemberModel: one member's appliance constraints added to a shared gurobipy model
-src/models/dispatch.py     Q1 models: solve_reference (R), solve_individual (I), solve_community (C)
-src/results.py             Printing / tabulating results
-src/experiments.py         Sweep grids for sensitivity studies (DISCOUNTS, CAP_SCALES)
+src/models/config.py       DispatchConfig (metering/contract/tariffs_on/cap + beta/alpha/cap_scale) and CONFIGS (R, I, C, C_R_limit)
+src/models/dispatch.py     CommunityDispatch: ONE LP for all Q1 configurations -> DispatchResult (members/hourly/summary, save())
+src/validation.py          Q1 validation checks V1-V11 (python main.py --question validate_q1); extend for Q2/Q3
+src/results.py             print_result(DispatchResult)
+src/plotting.py            Figures per model (--visuals); MODEL_COLORS fixed for the whole report
+src/compare.py             Q1 comparison R vs I vs C: settlement, IR, by type, rent (question1_compare)
+src/experiments.py         Contract sensitivity sweeps: SweepSpec, SWEEPS, run_sweep(models=...), break-evens
 src/model.py               LEGACY Assignment 1 single-consumer models. Do not build A2 work on it.
 data/                      Given input data. NEVER edit these files; build variations in code.
-results/<community>/       Generated outputs (git-ignored). Figures for the report go here.
+results/<community>/<day>/ Generated outputs (git-ignored). Figures for the report go here.
 ```
 
 ## 4. Hard rules
@@ -67,6 +73,17 @@ results/<community>/       Generated outputs (git-ignored). Figures for the repo
 8. **Units:** Δt = 1 h, so kWh/h and kW are numerically equal. Costs are in DKK, prices in DKK/kWh.
 9. **Seeds:** every random draw (Q3) uses an explicit seed, which is recorded in `docs/RESULTS.md`.
 10. **Do not commit or push** unless the user asks. Do not commit generated `results/`.
+11. **Figures:** put them in `src/plotting.py` and reuse `MODEL_COLORS` (R blue, I orange, C aqua; add new models
+    in the next categorical slot), `_style()` and `_member_order()`. The title states the finding; axes carry units;
+    never use dual y-axes. Scripts must not block: `plt.show()` only in an interactive terminal (see `main.py`).
+12. **No report drafts in the repository.** Never create report text files here: no `report/` folder, no `.tex`
+    files, no draft `.md` sections. Report text goes in your chat reply only (see §6).
+13. **Code style for new or changed code.** Imports go at the top of the module, never inside functions or
+    branches. Shared constants (Δt, tolerances) come from one place, not new literals. Keep functions short and
+    single-purpose (split anything much over ~50 lines), give `community` and other parameters type hints, avoid
+    one-letter names like `I`/`l`, raise exceptions instead of `assert` for runtime checks, and keep console output
+    ASCII (the Windows console cannot print `≈`, `∈`). Existing violations and the planned clean-up are listed in
+    `CODE_IMPROVEMENTS.md`. Do not refactor beyond your task unless the user asks.
 
 ## 5. Workflow: plan → execute → document
 
@@ -92,19 +109,29 @@ results/<community>/       Generated outputs (git-ignored). Figures for the repo
 - If the report text must change, say so explicitly in the LOG entry ("Report: update §1.3 —
   manager surplus is now X"). Agents cannot see Overleaf, so the human applies the change.
 
+**Reviews** (`docs/REVIEW.md` holds **open findings only**)
+- A reviewer adds each new finding as one short item: ID, severity, title, the evidence, and what would close it.
+  Take the next free ID shown at the top of the file and update it there; IDs are never reused.
+- Whoever fixes a finding sets it to `[~]` and adds one line on what changed. Do not delete it yourself.
+- The reviewer verifies `[~]` items. A verified item is **deleted** from REVIEW.md, and one line goes into
+  `docs/LOG.md` ("Closed R-Q1-0xx: …"). History lives in git and LOG.md, so REVIEW.md never keeps closed items,
+  dated review entries or long evidence logs.
+- `[!]` marks a blocked item or an accepted risk; say who must decide.
+
 ## 6. Working on the report (Overleaf)
 
-- The report lives in Overleaf, outside this repo. If the user pastes LaTeX or a PDF, treat that as
-  the current version. If a snapshot exists at `report/` (optional, user-managed), read it.
-- When drafting report text, write **LaTeX ready to paste** into a new file under `report/drafts/`
-  (for example `report/drafts/q2_formulation.tex`), and use the notation in `docs/NOTATION.md`.
+- The report lives in Overleaf, outside this repo. If the user pastes LaTeX or a PDF into the chat, treat that
+  as the current version.
+- **Never write report drafts into the codebase** (hard rule 12). When the user asks for report text, give
+  LaTeX ready to paste **in the chat reply**, using the notation in `docs/NOTATION.md`.
 - Report style required by the assignment: concise; one argument per question; only what changes
   from the previous question is restated; every new symbol goes in the nomenclature; every figure
   answers "what happens to Y when X changes, and why"; numbers always against a reference.
-- Never invent numbers. Every number in a draft must come from a run listed in `docs/RESULTS.md`.
+- Never invent numbers. Every number in report text must come from a run listed in `docs/RESULTS.md`.
 
 ## 7. Environment
 
 - Windows 11; Python 3.11+; `pip install -r requirements.txt` or `conda env create -f environment.yaml`.
-- A Gurobi **academic licence** is needed for Q2/Q3 (the bundled restricted licence is too small).
+- A Gurobi **academic licence** is needed for every question: even the Q1 models exceed the size limit of the
+  restricted licence that ships with gurobipy.
 - Smoke test: `python main.py` (prints the base case), then `python main.py --question question1_base`.
