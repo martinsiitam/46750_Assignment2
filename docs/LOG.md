@@ -245,3 +245,49 @@ Template:
   - New `CODE_IMPROVEMENTS.md`: 18 prioritised improvement steps (CI-01 … CI-18) with locations, effort, risk and
     a safe procedure (snapshot and diff all outputs). No code was changed.
 - Report impact: none.
+
+## 2026-11-08 — Codex — Overleaf revision handoff
+- Task / PLAN item: prepare section-specific revision steps from the supplied `Assignment_2_state08112026.pdf`.
+- Changed: marked the handoff task complete in PLAN; implementation of the report changes remains pending in Overleaf.
+- Ran: read the complete 12-page snapshot; cross-checked RESULTS, DECISIONS, NOTATION, open findings, comparison
+  matrix/decomposition and cap-threshold CSV; confirmed the recommended PDF figures exist. No solver runs this session.
+- Validation: the supplied snapshot still has the old nomenclature, 66.70 kWh for R and no sensitivity section.
+  Current registered costs and settlement totals agree with the existing base-case discussion; the main additions
+  are selection rules, full by-type settlement interpretation and the contract study with approximate thresholds.
+- Report impact: retain the core R/I/C formulations, clarify prescribed shares and solution selection; replace
+  nomenclature, correct section 1.1.3/Table 5, expand section 1.3.3, add section 1.5, validation evidence and a
+  decision-maker conclusion. Review AI disclosure and front-matter date. Concrete steps were supplied in chat only.
+- Open issues / next step: the group applies the edits in Overleaf and exports an updated snapshot for verification.
+  No report draft files were created, no review finding was closed, and no numerical result changed.
+
+## 2026-11-08 — Claude (Claude Code) — Q1 report rewrite (text in chat only)
+- Task: user supplied the 2026-11-08 report snapshot (unchanged since 2026-11-01) and asked to rewrite the report.
+- Changed: `docs/RESULTS.md` gained six rows for numbers newly quoted in the text (R hours above the cap and max exceedance;
+  λ range and max μ; individual cap sizes; discomfort by slope class; DSO revenue; model sizes). No code changed,
+  and no report file was written to the repo (AGENTS rule 12).
+- Report impact: full Q1 LaTeX supplied in chat (nomenclature, §1.1–1.6, appendix). It fixes R's exceedance (66.30),
+  adds the settlement (slope × asset, both benchmarks), the sensitivity study (approximate thresholds) and the
+  recommendations. Closes the text side of R-Q1-008/009/016/021/023 once pasted; verify on the next snapshot.
+
+## 2026-11-08 — Codex — individual-contract subsection check
+- Task / PLAN item: review the user's pasted individual-contract subsection; supply necessary corrections in chat.
+- Changed: PLAN records the text check. No code, results, report files or review statuses changed.
+- Ran: inspected D04/D05, dispatch binding-count logic, saved I summary/member-hour data and the base cap-sweep row.
+- Validation: equations and rounded cost results match the implementation. The 276 count measures fully used
+  below-cap allowances, including hours with excess imports; it is not the count of imports exactly at the cap.
+  The minimum-excess diagnostic supports 4.29 kWh unavoidable individual excess at the base terms.
+- Report impact: clarify prescribed shares compatible with an R optimum; describe the binding count correctly;
+  attribute unavoidable excess to the physical feasibility calculation and identify the individual-cap metric.
+- Open issues / next step: apply the corrections in Overleaf; verify the integrated section on the next snapshot.
+
+## 2026-11-08 — Codex — community-contract subsection check
+- Task / PLAN item: review the user's pasted community-contract subsection.
+- Changed: PLAN records completion of the text check; corrections supplied in chat only.
+- Ran: inspected saved C hourly prices/cap duals and member comparison, with D06/D10 and the prior verified formulation.
+- Validation: formulation, aggregate costs, binding hours and IR counts agree. Manager surplus is congestion rent,
+  not an unqualified total value of the cap. The cap premium applies in hours with positive cap dual; net suppliers
+  receive the internal price. Non-PV members lose against R, but C4 gains about 0.08 DKK against I; C2_PV loses
+  about 0.52 DKK against R, so gains cannot be attributed to PV ownership alone.
+- Report impact: qualify aggregate member savings, define the rent identity and retain both outside benchmarks
+  when explaining the slope/asset interaction. No model, results or review statuses changed; no solver run required.
+- Open issues / next step: apply the corrected explanation in Overleaf and verify it in an integrated snapshot.

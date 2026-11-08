@@ -17,6 +17,14 @@ _Last cleaned: 2026-11-04_
 
 ## Q1 — R, I, C (29 pts)
 
+- [x] Review the pasted community-contract subsection (Codex, 2026-11-08): formulation/numbers agree; corrections
+      supplied in chat for congestion-rent interpretation and benchmark-dependent member gains; report application pending.
+- [x] Review the pasted individual-contract subsection (Codex, 2026-11-08): corrections supplied in chat for
+      prescribed shares, below-cap binding counts and the evidence for unavoidable individual excess; report application pending.
+- [x] Prepare Overleaf revision steps from the 2026-11-08 report snapshot (Codex).
+  - Compare the supplied PDF with RESULTS, DECISIONS, NOTATION and current comparison outputs.
+  - Give section-specific edits, numerical replacements and figure choices in chat; no report files or formulation changes.
+  - Check quoted values against registered outputs and record the handoff in LOG; Overleaf implementation stays pending.
 - [x] R, I, C implemented and validated. Base costs reproduce. R's energy above the cap is 66.30 kWh under the
       least-exceedance selection (D13).
 - [x] Metrics with formula, reference and viewpoint: `src/experiments.py` docstring and DECISIONS D12.

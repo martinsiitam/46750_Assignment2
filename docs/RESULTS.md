@@ -52,6 +52,12 @@ least-exceedance schedule (DECISIONS D13), so the reported value is 66.30 kWh; t
 | Benefit decomposition per member (discomfort, PV, grid/payment vs R and vs I) | components sum to the benefit (asserted) | E-Q1-CMP (members, matrix) | not yet | 2026-11-04 |
 | Premium over day-ahead paid under C (none, battery, PV, PV+bat) | 97.10, 81.43, 13.11, −3.16 DKK | E-Q1-CMP (by_type) | not yet | 2026-11-04 |
 | Rent in hour 11 / hours with rent | 39.30 DKK / 18 h | E-Q1-CMP (rent) | not yet | 2026-11-04 |
+| R hours above the cap / R max exceedance | hours 4 and 8–15 / 18.21 kW | E-Q1-R (hourly, summary) | report rewrite 2026-11-08 | 2026-11-08 |
+| C internal price range / max cap dual | λ from 1.41 to 5.41 DKK/kWh / max μ = 4.185 DKK/kW (hour 11) | E-Q1-C (hourly) | report rewrite 2026-11-08 | 2026-11-08 |
+| Individual caps κ_n·P̄ (PV owners / others) | ≈ 0.18–0.19 kW / ≈ 0.98–1.00 kW | contract file (individual caps, d1) | report rewrite 2026-11-08 | 2026-11-08 |
+| Discomfort by slope class (0.25, 0.5, 1, 2), DKK — R / I / C | 3.62, 0.06, 0, 0 / 7.98, 14.20, 28.28, 56.57 / 14.02, 22.21, 10.32, 0.84 (selected schedules; per-member split need not be unique, totals are) | E-Q1-R/I/C (members) | report rewrite 2026-11-08 | 2026-11-08 |
+| DSO tariff + penalty revenue R / I / C (base) | 93.88 / 64.73 / 24.70 DKK | E-Q1-SW* (base row) | report rewrite 2026-11-08 | 2026-11-08 |
+| Model size R / I / C (variables / constraints), solve time | 2528/2553, 3272/3297, 1832/2217; each < 0.1 s | E-Q1-SWF (base row) | report rewrite 2026-11-08 (appendix) | 2026-11-08 |
 
 ## Q1 sensitivity study (base, d1; thresholds bisected on fresh solves to a 0.001 bracket)
 
