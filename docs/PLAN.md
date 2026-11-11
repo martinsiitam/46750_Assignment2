@@ -58,6 +58,11 @@ _Last cleaned: 2026-11-04_
 
 ## Q2 — DP (34 pts)
 
+- [x] Document the three Q2 pricing formulations in `MATH.md`.
+  - Cover the existing appliance and soft-cap equations, member best responses, the manager objective,
+    budget balance, IR and a generic KKT/MILP reformulation; identify unresolved implementation choices.
+  - Check equations against `MemberModel`, Q1 contract decisions and the assignment; no experiments or
+    formulation changes are planned, so no experimental hypothesis is needed.
 - [ ] Member best response to x_t + KKT (what changes from A1; buy/sell at the same price → PV/battery, budget).
       `MemberModel`'s PV, deviation and battery bounds are variable bounds; they need explicit duals in the KKT system.
 - [ ] Manager problem, solution concept (optimistic bilevel), MILP reformulation (big-M or SOS1; strong duality).

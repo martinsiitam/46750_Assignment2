@@ -291,3 +291,22 @@ Template:
 - Report impact: qualify aggregate member savings, define the rent identity and retain both outside benchmarks
   when explaining the slope/asset interaction. No model, results or review statuses changed; no solver run required.
 - Open issues / next step: apply the corrected explanation in Overleaf and verify it in an integrated snapshot.
+
+## 2026-11-11 — Codex — Q2 conceptual explanation
+- Task / PLAN item: explain the Q2 dynamic-pricing deliverables and a general bilevel/MILP approach in chat.
+- Changed: no model, code, results or report text; Q2 implementation and modelling decisions remain open.
+- Ran: reviewed the Q2 brief, plan, notation and decisions against the official assignment PDF.
+- Validation: conceptual explanation only; no experiments or solver runs.
+- Report impact: none; the explanation does not establish new results.
+- Open issues / next step: choose and document Q2 modelling decisions before implementation and validation.
+
+## 2026-11-11 — Codex — Q2 mathematical documentation
+- Task / PLAN item: document the three Q2 pricing variants in `MATH.md` for the user's review.
+- Changed: added proposed member and manager equations, soft-cap accounting, budget and IR constraints,
+  a KKT/SOS1 or big-M reformulation and strong-duality payment identity, plus validation considerations.
+  PLAN records the documentation task as complete; the Q2 implementation items remain open.
+- Ran: checked the equations and conventions against `MemberModel`, the Q1 dispatch decisions and the Q2 brief.
+- Validation: analytical documentation check only; no model implementation, solver run or experiment.
+- Report impact: none; this is working model documentation, not report text or a numerical result.
+- Open issues / next step: select price bounds, outside option, complementarity method and infeasibility policy;
+  validate the eventual implementation against C and the KKT and accounting residuals.
