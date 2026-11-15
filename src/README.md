@@ -1,0 +1,61 @@
+# What is in `src/`
+
+Every experiment starts in `main.py` in the repository root. It reads the data, builds and solves a model with the
+code in this folder, saves the results as CSV files and, with `--visuals`, draws the figures. The commands are listed
+in the main [README](../README.md).
+
+## The models
+
+| Short name | Plain name | What it is |
+|---|---|---|
+| R | No contract | Every member minimises its own bill, with full grid tariffs and no cap |
+| I | Individual contracts | Every member has its own share of the DSO contract (its own small cap) |
+| C | Community contract, central dispatch | The manager schedules all members together under one community cap |
+| DP | Dynamic pricing | The manager only sets hourly prices; every member then plans for itself |
+| DP^BB | Dynamic pricing, balanced budget | As DP, and the members' payments exactly cover the community's grid bill |
+| DP^BB,IR | Dynamic pricing, balanced budget, nobody worse off | As DP^BB, and with one price for all, no member pays more than with no contract |
+| DP^BB,IR-fee | Dynamic pricing, balanced budget, member fees | As DP^BB, plus a fixed daily fee or rebate per member so that nobody is worse off |
+
+The code and the CSV files use the short names; the figures use the plain names.
+
+## The files
+
+**`models/`: the optimisation models**
+
+- `config.py`: the settings that turn the one community model into R, I or C: how the members are metered, whether
+  there is a contract, which tariffs apply and how tight the cap is. Also the constants that all files share
+  (the time step and the tolerances).
+- `member.py`: one member's household: its flexible demand, solar panel and battery, and the discomfort cost of
+  moving demand away from what the member wants. Every model builds its 16 members from this file, so the members
+  are the same in all models.
+- `dispatch.py`: Question 1. One linear program that minimises the cost of the members (and, under C, the
+  community's grid bill). With the settings from `config.py` it becomes R, I or C. It turns the solution into three
+  tables (a summary, one row per member, one row per hour) and saves them.
+- `member_kkt.py`: Question 2. The optimality conditions (KKT conditions) of one member who reacts to posted prices.
+  Writing them as constraints lets the manager's problem "know" how every member will react to the prices it sets.
+- `pricing.py`: Question 2. The manager's problem: choose hourly prices so that the community is as well off as
+  possible, given how the members react (the conditions from `member_kkt.py`). This makes the two-level problem
+  into one mixed-integer program. Switches add a balanced budget and "nobody worse off", which gives the variants
+  DP, DP^BB, DP^BB,IR and DP^BB,IR-fee.
+
+**Experiments and checks**
+
+- `compare.py`: Question 1. Solves R, I and C and compares them: total costs, what each member pays, and which
+  members are better or worse off under the community contract.
+- `experiments.py`: Question 1. Changes one contract term (the tariff discount, the cap or the penalty) step by step
+  and solves R, I and C again at every step.
+- `q2_analysis.py`: Question 2. Solves the pricing variants one requirement at a time and compares them with R, I
+  and C; and does the same for a range of caps.
+- `validation.py`: the checks the assignment asks for. For example, C without cap and discount must give the same
+  result as R, and DP must give the same result as C.
+
+**Output**
+
+- `results.py`: prints the results as tables in the console.
+- `plotting.py`: draws the figures. Each model has a fixed colour in every figure.
+
+**Given with the assignment (used unchanged)**
+
+- `data_loader.py`: reads the files in `data/` and returns the community: its members (demand, solar, battery,
+  prices) and the DSO contract.
+- `scenario_generation.py`: draws random variations of the members' profiles for Question 3.

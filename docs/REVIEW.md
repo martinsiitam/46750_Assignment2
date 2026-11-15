@@ -1,55 +1,44 @@
 # REVIEW — open review findings
 
-This file lists **only open findings**. Rules (AGENTS.md §5, "Reviews"):
-
-- Status: `[ ]` open · `[~]` fix made, awaiting the reviewer's verification · `[!]` blocked or accepted risk.
-- The fixer sets `[~]` and writes one line on what changed. The reviewer verifies it, then **deletes the item** and adds
-  one line to `docs/LOG.md` ("Closed R-Q1-0xx: …"). The closed history lives in git and LOG.md, not here.
-- IDs are never reused. **Next free ID: R-Q1-024.**
-- Keep each item short: the finding, what was done, and what remains to close it.
-
-_Last cleaned: 2026-11-04. Provisional Q1 grade at the last full review (Codex): 22/29._
+Scope: models, code, validation and numerical experiments.
+Only unresolved, currently relevant findings belong here. Delete verified fixes; history lives in git.
+Status: `[ ]` open · `[~]` fix awaiting verification · `[!]` blocked or accepted risk.
+IDs are never reused. **Next free numeric ID: 036**.
 
 ## Open findings
 
-### [~] R-Q1-008 · High · Contract sensitivity study (required deliverable)
-- Done: `question1_sweep_{discount,cap,penalty}` compare R/I/C on community and DSO metrics. Hypotheses were recorded
-  before the runs, thresholds are bisected, and the built-in checks and figures were independently reproduced by Codex.
-- To close: §1.5 written in Overleaf (approximate thresholds, selected sweep figures), checked against an updated
-  report snapshot.
+### [ ] R-Q2-035 · Low · SOS1 model size omits the new manager conditions
+- Evidence: `_add_exact_grid_bill` adds two SOS1 pairs per hour, but `pricing.py` still sets `n_sos` from member
+  KKT pairs only. The BB variants therefore underreport their total by 48 SOS1 pairs on the 24-hour base case.
+- To close: report the actual model SOS count, or explicitly distinguish member pairs from manager pairs in the
+  saved summary and console output. Verify the totals when the user runs the corrected model.
 
-### [~] R-Q1-009 · High · Settlement analysis against R and I, by consumer type (required deliverable)
-- Done: `question1_compare` gives both benefits, the IR flags, `by_type`, the slope × asset `matrix` with its benefit
-  decomposition, the hourly rent, and the figures `q1_compare_benefits` and `q1_compare_benefit_matrix`. V9 and V10 check them.
-- To close: §1.3.3 in Overleaf, covering the IR sets (3 / 8 / 3), the slope × asset interaction against both
-  benchmarks (see 023) and manager budget = congestion rent (derivation in the appendix). Verify on the updated report.
+### [~] R-Q2-033 · High · Budget balance can be satisfied by charging penalties below the cap
+- Evidence: `src/models/dispatch.py:74-77` only imposes import = below + excess and below <= cap. The objective
+  makes this split exact in Q1, but `src/models/pricing.py:89-91` also equates the bill to member payments.
+  With C's base dispatch/prices fixed, the Q2 model admits 16.583929 kWh of penalised excess despite zero cap
+  exceedance: its bill rises from the physical 179.000150 to 342.766445 DKK and it reports BB; the true surplus
+  remains 163.766295 DKK. Member complementarity and payment residuals still pass.
+- To close: enforce excess = max(import - cap, 0) independently of the objective in every BB variant; e.g. SOS1
+  between excess and unused below-cap allowance. Validate physical billing in addition to member optimality.
+- Fix (Claude, 2026-11-15): `pricing.py` `_add_exact_grid_bill` adds SOS1(excess, unused cap) per hour in every BB
+  variant (D21); the bill rebuilt from the net demand is saved and `validate_q2` checks DP^BB against it. Q1 code
+  unchanged. User's runs 2026-11-15: `validate_q1` and `validate_q2` pass (`Q2-BB-real-bill` +5.5e-08 DKK);
+  `question2_dp_bb` has no penalised import below the cap (0.00 kWh) and the same cost, 372.18 DKK.
 
-### [~] R-Q1-011 · Medium · Unprepared member mixes
-- Done: `CommunityDispatch.build()` rejects I/C for a contract not prepared for the member set. V11 tests it, and the
-  README documents it. No recalibration helper was built (user choice).
-- To close: reviewer verification. A future member-mix study must first recompute E^R, the cap and the shares from that
-  mix's R.
+### [~] R-Q2-034 · High · Simultaneous meter import/export can dissipate the manager's surplus
+- Evidence: `src/models/dispatch.py:68-69,129-132` allows both shared meter directions at once. Even with the
+  below-cap/excess split fixed correctly for gross import, C's base member dispatch/prices admit a 16.214485 kWh
+  import/export round-trip that consumes the 163.766295 DKK surplus and satisfies the model's BB equation.
+  Net demand and every member optimum are unchanged. Fixing R-Q2-033 alone therefore leaves a second route.
+- To close: make shared-meter import/export mutually exclusive in the pricing MILP (e.g. SOS1), or use an exact
+  connection-point billing function of net demand. Check BB against the independently reconstructed physical bill.
+- Fix (Claude, 2026-11-15): SOS1(import, export) per hour at the shared meter in every BB variant (D21), together
+  with R-Q2-033's fix and the same rebuilt-bill check. User's run 2026-11-15: no hour of `question2_dp_bb`
+  imports and exports at once; payments equal the rebuilt bill, 176.20 DKK.
 
-### [~] R-Q1-013 · Medium · Member-level regression and uniqueness claims
-- Done: V9 and V10 (verified by Codex). The D13 and README wording now limits uniqueness to the optimal costs and the
-  checked dispatch metrics.
-- To close: reviewer check of the D13 and README wording.
-
-### [~] R-Q1-014 · Medium · Every reported number generated by a registered command
-- Done: `question1_compare` and the sweeps export every derived number; `docs/RESULTS.md` registers each one.
-- To close: a final report-to-registry audit against the updated report.
-
-### [ ] R-Q1-016 · High · Report nomenclature still uses Assignment 1 symbols
-- To close: replace the Overleaf nomenclature with the A2 symbols from `docs/NOTATION.md` (a LaTeX table was supplied in
-  chat on 2026-11-04). Remove the A1 leftovers (c^Q, c^P, s_t shortfall, C^disc, b_t, B^cap, f^chg, ℓ̂_t, A1
-  multipliers) and fix the units (z in kWh/h, λ in DKK/kWh). Verify on an updated snapshot.
-
-### [~] R-Q1-021 · Medium · Thresholds written as exact boundaries
-- Done: `*_breakeven.csv` has `holds_at`/`fails_at`, figures and console say "≈", and the docs give brackets
-  (f = 0.88 still exceeds; C beats R at β = 0.484375, not at 0.483594).
-- To close: reviewer verification, and the Overleaf wording uses approximate thresholds.
-
-### [~] R-Q1-023 · Medium · "Asset class alone decides who gains" contradicts the member data
-- Done: the matrix CSV, the decomposition (discomfort + PV + grid = benefit, asserted) and the heatmap. PLAN wording
-  corrected; interpretation text supplied in chat.
-- To close: the report interpretation uses slope × asset and both benchmarks, verified against `q1_compare_matrix.csv`.
+### [ ] R-Q2-029 · High · Q2 contract sensitivity study is not yet verified complete
+- The cap-study output `results/Q2/sweeps/d1/cap.csv` does not exist yet (only the user runs the models).
+- To close: the user runs `python main.py --question question2_sweep_cap --visuals`; then validate the results and
+  register each step's efficiency cost, member outcomes and solver status in RESULTS.md. Distinguish proven
+  infeasibility from a time limit without an incumbent.

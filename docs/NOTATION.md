@@ -20,21 +20,23 @@ _Last updated: 2026-11-04_
 
 | Report | Meaning | Code |
 |---|---|---|
-| R | No contract, full tariffs, own meters | `CONFIGS["R"]` / `solve_reference` |
-| I | Individual contracts (own cap κ_n P̄^DSO) | `CONFIGS["I"]` / `solve_individual` |
-| C | Community contract, central dispatch, dual settlement | `CONFIGS["C"]` / `solve_community` |
+| R | No contract, full tariffs, own meters | `CONFIGS["R"]` |
+| I | Individual contracts (own cap κ_n P̄^DSO) | `CONFIGS["I"]` |
+| C | Community contract, central dispatch, dual settlement | `CONFIGS["C"]` |
 | C^R-limit | Validation: shared meter, no cap, β = 0, tariffs on own flows; same optimal cost as R | `CONFIGS["C_R_limit"]` |
-| C^no-cap | Validation: C without a cap, retaining its discount | `replace(CONFIGS["C"], name="C^no-cap", cap="none")` |
-| C^cap-x100 | Validation: C with the prescribed cap multiplied by 100 | `replace(CONFIGS["C"], name="C^cap-x100", cap_scale=100.0)` |
-| DP | Dynamic pricing, bilevel → MILP (cap only) | _todo_ |
-| DP^BB, DP^BB,IR | + budget balance, + individual rationality | _todo_ |
+| DP | Dynamic pricing: posted uniform price, members respond optimally, welfare maximised (optimistic), cap only | `PRICING_CONFIGS["DP"]` |
+| DP^BB | DP + budget balance Σ_n π_n = G | `PRICING_CONFIGS["DP_BB"]` |
+| DP^BB,IR | DP^BB + hard individual rationality vs R | `PRICING_CONFIGS["DP_BB_IR"]` |
+| DP^BB,IR-fee | DP^BB + IR with a fixed daily fee F_n per member on top of the uniform price, Σ_n F_n = 0 (D19) | `PRICING_CONFIGS["DP_BB_IR_fee"]` |
 | SDP^E, SDP^CVaR, SDP^CC | Stochastic DP: expectation / CVaR / chance-constrained | _planned; risk formulations pending_ |
 
-Write model labels as superscripts in mathematical quantities, e.g. C^R for R's cost.
-`DispatchConfig.tie_break` selects among economic optima without changing the label: R uses
-`min_exceedance`; sweeps select `min_gross_exchange` for I and C. Exported prices come from the economic
-solve before the secondary objective (`dispatch.primary_duals`). After a tie-break, `result.model.ObjVal`
-and live constraint `.Pi` refer to the secondary problem; use the exported economic cost and prices.
+Figures name the models in plain words (`MODEL_NAMES` in `src/plotting.py`): R "No contract", I "Individual
+contracts", C "Community contract, central dispatch", DP "Dynamic pricing", DP^BB "Dynamic pricing, balanced
+budget", DP^BB,IR "Dynamic pricing, balanced budget, nobody worse off", DP^BB,IR-fee "Dynamic pricing, balanced
+budget, member fees". Captions in the report can give the symbol next to the plain name.
+
+Write model labels as superscripts in mathematical quantities, e.g. C^R for R's cost. Where a model has several
+optimal schedules, the reported schedule is the one Gurobi returns (D13); costs are unique.
 
 ## Market and contract parameters
 
@@ -146,35 +148,59 @@ at each sweep point. These are comparison metrics even for R, which has no contr
 | H^above,M | Number of hours with a^M_t > CAP_TOL_KW | h (one-hour intervals) | `hours_above_cap` |
 | a^max,M | max_t a^M_t | kW | `max_exceedance` |
 | Penalised excess | I: Δt Σ_n,t v_{n,t}; C: Δt Σ_t V_t; R: zero | kWh | `penalised_excess_kWh` |
-| Minimum possible excess | Minimum penalised excess over appliance-feasible schedules, ignoring economic cost | kWh at Δt = 1 h | Sweep `min_possible_excess`; R row is NaN |
 | Exceedance removed | E^above,R − E^above,M | kWh | Sweep `exceedance_removed` |
 | Peak reduction | 100(P^peak,R−P^peak,M)/P^peak,R | % | Sweep `peak_reduction_pct` |
 | DSO revenue | Tariffs + penalties, excluding day-ahead energy | DKK | Sweep `dso_revenue` |
-| Revenue forgone | DSO revenue in R minus revenue in M | DKK | Sweep `revenue_forgone` |
-| Cost per kWh removed | Revenue forgone / exceedance removed (NaN if denominator ≤ 1e-6 kWh) | DKK/kWh | Sweep `cost_per_kWh_removed` |
 | Load deviation | Δt Σ_n,t abs(ℓ_{n,t}−ℓ^ref_{n,t}) | kWh | `load_deviation_kWh` |
-| Simultaneous exchange | Δt Σ_meters,t min(import, export) at each modelled meter | kWh | `simultaneous_exchange_kWh` |
 
 For I, penalised member excess can be positive while aggregate exceedance is zero: spare capacity at another
-member cannot offset an individual contract violation. Physical feasibility (minimum possible excess) and
-economically chosen exceedance are separate quantities.
+member cannot offset an individual contract violation.
 
 `hours_at_or_above_community_cap` compares aggregate imports against the cap. Constraint-binding metrics
 instead test the **below-cap** variables: `hours_shared_cap_binding`, `member_hours_individual_cap_binding`
 and `hours_any_individual_cap_binding`. They do not measure violations or guarantee a strictly positive dual.
 
-Sweep parameters are `beta` (β^DSO), `cap_factor` (f) and `alpha` (α^DSO). Threshold output carries
-`event`, `value`, `lower`, `upper`, `holds_at`, `fails_at`, `method` and `direction`. For a bisected transition,
-`value` is the approximate bracket midpoint (write it with ≈); the condition is verified true at `holds_at` and false
-at `fails_at`. `BISECT_TOL = 1e-3` is the bracket width tolerance in the swept parameter's units.
-Monotonicity inside that bracket is assumed. “Always/never” refers to the sampled grid.
-Hourly exceedance uses `CAP_TOL_KW = 1e-4` kW; aggregate compliance and physical-feasibility events use
-`COMPLY_TOL_KWH = 1e-4` kWh. The sweep's zero-rent event uses `congestion_rent ≤ 1e-6` DKK;
-it does not assert that every cap constraint has strict slack.
+Sweep parameters are `beta` (β^DSO), `cap_factor` (f) and `alpha` (α^DSO). The break-even table has the columns
+`event`, `value`, `lower`, `upper` and `direction`. `lower` and `upper` are the two grid points around a change;
+for "value_vs_R = 0", `value` is the linear interpolation between them (write it with ≈). "Always/never" refers to
+the sampled grid. Hourly exceedance uses `CAP_TOL_KW = 1e-4` kW; "meets the cap" uses `MEETS_CAP_KWH = 1e-4` kWh.
 
-## Reserved Q2/Q3 notation
+## Dynamic pricing (Q2)
 
-- x_t: posted uniform member price (DKK/kWh), distinct from C's dual λ_t.
+Member n's response to the posted prices is a linear program (minimisation). Its duals are explicit variables of the
+MILP, created in `MemberKKT` with the names below (prefixed by the member id). They are distinct from C's λ_t and μ_t.
+
+| Symbol | Meaning | Unit | Code |
+|---|---|---|---|
+| x_t | Posted uniform member price; p_t − τ̃^exp ≤ x_t ≤ p_t + α^DSO (D17) | DKK/kWh | `DynamicPricing.price[t]`; DP `hourly["internal_price"]` |
+| λ^C_t | C's internal price at the same contract terms (comparison) | DKK/kWh | DP `hourly["internal_price_C"]` |
+| σ̲_{n,t}, σ̄_{n,t} | Duals of the hourly load limits | DKK/kWh | `dual_load_min[t]`, `dual_load_max[t]` |
+| ν_n | Dual of the daily minimum: the member's value of one more kWh of daily need | DKK/kWh | `dual_daily_energy` |
+| ζ⁺_{n,t}, ζ⁻_{n,t} | Duals of deviation ≥ load − reference and deviation ≥ reference − load; ζ⁺ + ζ⁻ = Δt c_{L,n} | DKK/kWh | `dual_dev_above[t]`, `dual_dev_below[t]` |
+| γ̄_{n,t}, γ̲_{n,t} | Duals of PV ≤ available PV and PV ≥ 0 | DKK/kWh | `dual_pv_max[t]`, `dual_pv_min[t]` |
+| ρ̄^ch, ρ̲^ch, ρ̄^dis, ρ̲^dis | Duals of the battery power limits | DKK/kW | `dual_charge_max/min[t]`, `dual_discharge_max/min[t]` |
+| ψ̄_{n,t}, ψ̲_{n,t} | Duals of the state-of-charge limits (t = 0…24) | DKK/kWh | `dual_soc_max[t]`, `dual_soc_min[t]` |
+| φ_{n,t}, φ^init_n, φ^end_n | Free duals of the battery energy balance, the initial and the end-of-day state of charge | DKK/kWh | `dual_storage[t]`, `dual_soc_initial`, `dual_soc_final` |
+| D_n | Dual objective of member n's LP (linear in the duals) | DKK | `MemberKKT.dual_objective` |
+| π_n | Payment Δt Σ_t x_t q_{n,t} = D_n − C^loc_n (strong duality, D16) | DKK | `members["internal_payment"]`; linear form `MemberKKT.payment` |
+| C^R_n | IR benchmark: the member's cost under R | DKK | `members["cost_R"]` |
+| s_n | IR shortfall of member n: max(0, cost − C^R_n), before any fee; s_n > 0 marks a blocking member | DKK | `members["ir_shortfall"]`; summary `ir_shortfall_total`, `blocking_members` |
+| F_n | Fixed daily fee of member n in DP^BB,IR-fee (> 0 pays extra, < 0 rebate): F_n = −s_n + (Σ_m s_m) × g_n / Σ_m g_m, with g_n = max(0, C^R_n − cost) the member's gain | DKK | `members["fee"]`, `members["cost_after_fee"]`; summary `fees_transferred` = Σ_n s_n |
+| u_t | Unused cap at the connection point in hour t (DP^BB variants): cap minus the below-cap import; SOS1 with the excess, and import SOS1 with export (D21) | kW | `community_unused_cap[t]` (pricing model only) |
+| G^net | Grid bill rebuilt from the net demand (import = positive part, export = negative part, excess = import above the cap); budget against it = payments − G^net | DKK | summary `grid_bill_from_net_demand`, `manager_budget_from_net_demand` |
+
+DP's budget B = Σ_n π_n − G (summary `manager_budget`). BB means B = 0. Without BB, B is no longer C's rent identity,
+because x is not a dual. The DP summary also carries `cost_gap_vs_C` (C^DP − C^C at the same terms),
+`max_price_diff_vs_C`, `n_IR_R`, the KKT residuals (`max_complementarity_residual`, `max_strong_duality_residual`),
+`mip_gap` and `n_sos` (number of complementarity pairs).
+
+**Indifferent member-hour:** at the posted prices, member n has several equally cheap schedules that differ by more
+than `INDIFFERENCE_TOL_KWH` (1e-4 kWh) in hour t, in its load, PV output or battery use (charging − discharging).
+Found by `indifferent_member_hours` and exported in `member_hourly["indifferent"]` (which quantities) and the summary
+`indifferent_member_hours`. The optimistic manager picked one of these schedules.
+
+## Reserved Q3 notation
+
 - ω ∈ Ω: proposed joint-scenario index; N_s = size of Ω distinguishes scenario count from member set 𝒩.
 - θ_{n,ω}: proposed member profile perturbation; do not reuse κ_n (individual cap share) for its distribution shape.
 - ε: chance-constraint violation probability. Qualify the CVaR confidence level (e.g. α^CVaR) to distinguish

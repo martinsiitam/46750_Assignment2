@@ -1,39 +1,62 @@
-"""Figures of one solved Q1 model (python main.py --question question1_<model> --visuals).
+"""Figures for the report (saved when a command is run with --visuals).
 
-Four figures per model, each answering one question; the title states the answer:
-    imports_vs_cap   when is the feeder cap exceeded, and by how much?       (DSO view)
-    prices           which hours are set by the tariffs, which by the cap?   (signals)
-    costs            what does each member pay, against no contract (R)?     (who gains)
-    load_shift       who shifts load, and in which hours?                    (flexibility)
+    imports_vs_cap   import and export at the DSO meter against the cap, for one model (R, I or C)
+    prices           C's internal price against the day-ahead price, and the value of the cap in every hour
+    member_costs     every member's daily cost under R, I and C
+    sweep            total cost (and, for the cap, the DSO metrics) of R, I and C along a contract term
+    member_benefits  every member's benefit against R under C and the dynamic-pricing steps (Question 2)
+    pricing_sweep    total cost and members not worse off than R, for C and the pricing steps along the cap
 
-Colours are fixed per model (MODEL_COLORS) and must be reused in every new figure of the report.
+Every figure has a neutral title that says what is shown; the finding belongs in the report's caption. Where it
+helps, a small table of key numbers sits above the plot. Panels that belong together share the x-axis.
+People read the figures, so they name the models in plain words (MODEL_NAMES); the code and the CSV files use the
+short symbols (R, I, C, DP, DP^BB, ...). The colours of the models are fixed for the whole report (MODEL_COLORS).
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import LinearSegmentedColormap
 
+from src.compare import ASSET_CLASSES, CompareResult, asset_class
+from src.experiments import SweepResult
+from src.models.config import IR_TOL
 from src.models.dispatch import CAP_TOL_KW, DispatchResult
+from src.q2_analysis import PricingCapSweep, PricingComparison
 
-# ---------------------------------------------------------------------------------------------------- style
-MODEL_COLORS = {"R": "#2a78d6", "I": "#eb6834", "C": "#1baf7a"}      # categorical slots 1-3 (validated all-pairs)
-DISCOMFORT_COLOR = "#6250d6"                                         # violet
-PV_COLOR = "#eda100"                                                 # yellow
-EXCEED_COLOR = "#e34948"                                             # red
-INK, INK_2, INK_3 = "#0b0b0b", "#52514e", "#8c8b86"                  # primary / secondary / muted text
-GRID, REF_GREY, NEUTRAL = "#e4e3df", "#9a9993", "#f0efec"
-DIVERGING = LinearSegmentedColormap.from_list("blue_grey_red", ["#2a78d6", NEUTRAL, "#e34948"])
+# Colours: one fixed colour per model, in the order of the validated categorical palette (Q1 slots 1-3, the dynamic
+# pricing variants slots 4-7). A reference model is always drawn in grey, so two model colours never meet in one plot.
+MODEL_COLORS = {
+    "R": "#2a78d6",              # blue
+    "I": "#eb6834",              # orange
+    "C": "#1baf7a",              # aqua
+    "DP": "#eda100",             # yellow
+    "DP^BB": "#e87ba4",          # magenta
+    "DP^BB,IR": "#008300",       # green
+    "DP^BB,IR-fee": "#6250d6",   # violet
+}
+# The plain name of every model, used in the titles, legends and tables of the figures
+MODEL_NAMES = {
+    "R": "No contract",
+    "I": "Individual contracts",
+    "C": "Community contract, central dispatch",
+    "DP": "Dynamic pricing",
+    "DP^BB": "Dynamic pricing, balanced budget",
+    "DP^BB,IR": "Dynamic pricing, balanced budget, nobody worse off",
+    "DP^BB,IR-fee": "Dynamic pricing, balanced budget, member fees",
+}
+EXCEED_COLOR = "#e34948"
+INK, INK_2, INK_3 = "#0b0b0b", "#52514e", "#8c8b86"      # primary, secondary and muted text
+GRID, REFERENCE_GREY, ROW_SHADE = "#e4e3df", "#9a9993", "#f0efec"
+FIGURE_DPI = 200
+TABLE_CHAR_WIDTH_IN = 0.075   # width of one bold character in a table, in inches (sizes the model column)
 HOURS = np.arange(24)
-ASSET_ORDER = {"": 0, "PV": 1, "BAT": 2, "PV+BAT": 3}
 
 
 def _style() -> None:
     plt.rcParams.update({
-        "font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, "figure.titlesize": 11,
+        "font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9, "figure.titlesize": 12,
         "text.color": INK, "axes.labelcolor": INK_2, "xtick.color": INK_2, "ytick.color": INK_2,
         "axes.edgecolor": INK_3, "axes.spines.top": False, "axes.spines.right": False,
         "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.6, "axes.axisbelow": True,
@@ -42,22 +65,62 @@ def _style() -> None:
     })
 
 
-def _color(result: DispatchResult) -> str:
-    return MODEL_COLORS.get(result.config.name, INK_2)
+def save_figures(figures: dict[Path, plt.Figure], show: bool) -> list[Path]:
+    """Save every figure as PNG; open them in a window only when asked (never in scripts)."""
+    for path, fig in figures.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(path, dpi=FIGURE_DPI)
+    if show:
+        plt.show()
+    plt.close("all")
+    return list(figures)
 
 
-def _member_order(members) -> list[str]:
-    """Slope class first (c^L ascending), then asset class: none, PV, battery, PV + battery."""
-    def key(n):
-        arch = members.loc[n, "archetype"]
-        assets = arch.split("+", 1)[1] if "+" in arch else ""
-        return members.loc[n, "slope"], ASSET_ORDER.get(assets, 9), n
-    return sorted(members.index, key=key)
+def _new_figure(width: float, panel_heights: list[float], table_rows: int = 0):
+    """A figure with an optional table on top and one or more panels below that share the x-axis."""
+    _style()
+    table_height = 0.28 * (table_rows + 2) if table_rows else 0.0   # the header takes two lines
+    heights = ([table_height] if table_rows else []) + panel_heights
+    fig = plt.figure(figsize=(width, sum(heights) + 0.9), layout="constrained")
+    grid = fig.add_gridspec(len(heights), 1, height_ratios=heights)
+    table_ax = fig.add_subplot(grid[0]) if table_rows else None
+    first = 1 if table_rows else 0
+    panels = [fig.add_subplot(grid[first])]
+    for row in range(first + 1, len(heights)):
+        panels.append(fig.add_subplot(grid[row], sharex=panels[0]))
+    return fig, table_ax, panels
 
 
-def _slope_breaks(members, order) -> list[float]:
-    slopes = [members.loc[n, "slope"] for n in order]
-    return [i - 0.5 for i in range(1, len(order)) if slopes[i] != slopes[i - 1]]
+def _table(ax, columns: list[str], rows: list[list[str]], models: list[str]) -> None:
+    """A small table of key numbers: a header row (labels may use two lines), shaded rows, and the model name (the
+    first cell of every row) in the colour of the model in `models`. The model column is just wide enough for the
+    longest name; the other columns share the rest."""
+    ax.axis("off")
+    longest_name = max(len(row[0]) for row in rows)
+    model_width = (0.3 + TABLE_CHAR_WIDTH_IN * longest_name) / ax.figure.get_figwidth()
+    other_width = (1.0 - model_width) / (len(columns) - 1)
+    table = ax.table(cellText=rows, colLabels=columns, loc="center", cellLoc="left", colLoc="left",
+                     colWidths=[model_width] + [other_width] * (len(columns) - 1))
+    table.auto_set_font_size(False)
+    table.set_fontsize(8.5)
+    table.scale(1.0, 1.35)
+    for (row, col), cell in table.get_celld().items():
+        cell.PAD = 0.03   # the space before the text, as a share of the cell width (matplotlib's default is 0.1)
+        cell.set_edgecolor("white")
+        cell.set_linewidth(2)
+        if row == 0:
+            cell.set_text_props(color=INK_2, weight="bold")
+            cell.set_facecolor("white")
+            cell.set_height(cell.get_height() * 1.8)
+        else:
+            cell.set_facecolor(ROW_SHADE)
+            if col == 0:
+                cell.set_text_props(color=MODEL_COLORS.get(models[row - 1], INK), weight="bold")
+
+
+def _dkk(value: float) -> str:
+    """An amount with two decimals, without a minus sign on a value that rounds to zero."""
+    return f"{round(value, 2) or 0.0:.2f}"
 
 
 def _hour_axis(ax) -> None:
@@ -66,374 +129,245 @@ def _hour_axis(ax) -> None:
     ax.set_xlabel("Hour of the day")
 
 
-# ---------------------------------------------------------------------------------------------------- figures
-def plot_imports_vs_cap(result: DispatchResult, reference: DispatchResult | None = None):
-    h, s, col = result.hourly, result.summary, _color(result)
-    imp, exp, cap = h["import"].to_numpy(), h["export"].to_numpy(), h["cap"].to_numpy()
-    fig, ax = plt.subplots(figsize=(8, 4.2), layout="constrained")
+def _member_order(members) -> list[str]:
+    """Members sorted by disutility slope, then by asset class (none, PV, battery, PV + battery)."""
+    order = members[["slope"]].copy()
+    order["asset_rank"] = [ASSET_CLASSES.index(asset_class(a)) for a in members["archetype"]]
+    return order.sort_values(["slope", "asset_rank"]).index.tolist()
 
-    # Same tolerance as DispatchResult.summary, so a shaded hour is always a counted hour
-    at_cap = np.abs(imp - cap) <= CAP_TOL_KW
-    for t in HOURS[at_cap]:
-        ax.axvspan(t - 0.5, t + 0.5, color=NEUTRAL, lw=0, zorder=0)
-    above = imp - cap > CAP_TOL_KW
-    assert int(above.sum()) == s["hours_above_cap"], (
-        f"{result.name}: {int(above.sum())} shaded hours vs {s['hours_above_cap']} counted hours above the cap")
+
+# ---------------------------------------------------------------------------------------------------- one model
+def plot_imports_vs_cap(result: DispatchResult, reference: DispatchResult | None = None) -> plt.Figure:
+    """Import and export at the DSO meter in every hour, against the cap. A reference model is drawn in grey:
+    R for I and C, and C for the dynamic-pricing variants."""
+    h, s, color = result.hourly, result.summary, MODEL_COLORS[result.name]
+    imports, exports, cap = h["import"].to_numpy(), h["export"].to_numpy(), h["cap"].to_numpy()
+    shown = [result] + ([reference] if reference is not None else [])
+    fig, table_ax, (ax,) = _new_figure(9, [3.6], table_rows=len(shown))
+
+    rows = [[MODEL_NAMES[r.name], f"{r.summary['daily_import']:.1f}", f"{r.summary['peak_import']:.2f}",
+             f"{r.summary['hours_above_cap']}", f"{r.summary['energy_above_cap']:.1f}"] for r in shown]
+    _table(table_ax, ["Model", "Daily import\n(kWh)", "Peak import\n(kW)", "Hours above\nthe cap",
+                      "Energy above\nthe cap (kWh)"], rows, [r.name for r in shown])
+
+    above = imports - cap > CAP_TOL_KW
     if above.any():
-        # One full-width bar per hour from the cap up to the import. (fill_between(where=..., step="mid") drops
-        # half an hour at each end of a run and gives isolated hours zero width.)
-        ax.bar(HOURS[above], (imp - cap)[above], bottom=cap[above], width=1.0, color=EXCEED_COLOR, alpha=0.25,
-               lw=0, label="Import above cap")
-    if reference is not None:
-        ax.step(HOURS, reference.hourly["import"], where="mid", color=REF_GREY, ls="--", lw=1.5,
-                label=f"Import, {reference.name} (no contract)")
-    ax.step(HOURS, imp, where="mid", color=col, label=f"Import, {result.name}")
-    ax.step(HOURS, -exp, where="mid", color=col, alpha=0.45, lw=1.5, label=f"Export, {result.name} (negative)")
+        ax.bar(HOURS[above], (imports - cap)[above], bottom=cap[above], width=1.0, color=EXCEED_COLOR, alpha=0.25,
+               lw=0, label="Import above the cap")
+    if reference is not None:   # drawn on top and dashed, so it stays visible where both models import the same
+        ax.step(HOURS, reference.hourly["import"], where="mid", color=REFERENCE_GREY, ls="--", lw=1.5, zorder=3,
+                label=f"{MODEL_NAMES[reference.name]}: import")
+    ax.step(HOURS, imports, where="mid", color=color, label=f"{MODEL_NAMES[result.name]}: import")
+    ax.step(HOURS, -exports, where="mid", color=color, alpha=0.45, lw=1.5,
+            label=f"{MODEL_NAMES[result.name]}: export (negative)")
     cap_label = "Feeder cap (no contract: not priced)" if result.config.cap == "none" else "Cap"
-    ax.step(HOURS, cap, where="mid", color=INK, ls=(0, (4, 3)), lw=1.2, label=f"{cap_label} {cap.max():.2f} kW")
+    ax.step(HOURS, cap, where="mid", color=INK, ls=(0, (4, 3)), lw=1.2, label=f"{cap_label}, {s['cap_kW']:.2f} kW")
     ax.axhline(0, color=INK_3, lw=0.8)
     _hour_axis(ax)
     ax.set_ylabel("Power at the DSO meter (kW)")
-
-    if s["hours_above_cap"]:
-        title = (f"{result.name}: import exceeds the {s['cap_kW']:.2f} kW cap in {s['hours_above_cap']} h "
-                 f"({s['energy_above_cap']:.1f} kWh above), peak {s['peak_import']:.2f} kW")
-    elif "hours_shared_cap_binding" in s:
-        title = (f"{result.name}: import never exceeds the {s['cap_kW']:.2f} kW cap; "
-                 f"the cap binds in {s['hours_shared_cap_binding']} h (grey)")
-    else:
-        title = (f"{result.name}: import never exceeds the {s['cap_kW']:.2f} kW cap; "
-                 f"it is at the cap in {s['hours_at_or_above_community_cap']} h (grey)")
-    fig.suptitle(title, x=0.01, ha="left", fontweight="bold")
-    fig.legend(loc="outside lower center", ncol=3)
-    return fig
-
-
-def plot_prices(result: DispatchResult, reference: DispatchResult | None = None):
-    h, s, col = result.hourly, result.summary, _color(result)
-    p = h["price"].to_numpy()
-    has_lambda = "internal_price" in h
-    has_dual = "cap_dual" in h
-    if has_dual:
-        fig, (ax, ax2) = plt.subplots(2, 1, figsize=(8, 5.6), sharex=True, layout="constrained",
-                                      gridspec_kw={"height_ratios": [2.2, 1]})
-    else:
-        fig, ax = plt.subplots(figsize=(8, 4.0), layout="constrained")
-
-    ax.step(HOURS, p, where="mid", color=INK_2, lw=1.5, label="Day-ahead price $p_t$")
-    tau = "\\tau" if result.config.contract == "none" else "\\tilde\\tau"   # R pays full tariffs (no tilde)
-    ax.step(HOURS, p + s["tau_imp"], where="mid", color=REF_GREY, ls="--", lw=1.2,
-            label=f"Import price $p_t+{tau}^{{imp}}$ (+{s['tau_imp']:.3f})")
-    ax.step(HOURS, p - s["tau_exp"], where="mid", color=REF_GREY, ls=":", lw=1.2,
-            label=f"Export price $p_t-{tau}^{{exp}}$ (−{s['tau_exp']:.3f})")
-    if has_lambda:
-        lam = h["internal_price"].to_numpy()
-        ax.step(HOURS, lam, where="mid", color=col, label=f"Internal price $\\lambda_t$ ({result.name})")
-        above = int((lam > p + s["tau_imp"] + 1e-6).sum())
-        title = f"{result.name}: the internal price exceeds the import price in the {above} h where the cap binds"
-    else:
-        title = (f"{result.name}: members trade at $p_t$ ± "
-                 f"{'full' if result.config.contract == 'none' else 'discounted'} tariffs "
-                 f"(+{s['tau_imp']:.3f} / −{s['tau_exp']:.3f} DKK/kWh)")
-    if result.config.cap != "none":
-        # Excess import pays alpha instead of the tariff (_Meter.tariff_cost = tau u + alpha v): price p_t + alpha
-        ax.text(0.99, 0.02, f"Import above the cap costs $p_t+\\alpha$ "
-                f"(no tariff; α = {s['alpha']:.0f} DKK/kWh, off the axis)", transform=ax.transAxes, ha="right", va="bottom",
-                color=INK_2, fontsize=8)
-    ax.set_ylabel("Price (DKK/kWh)")
-    if has_dual:
-        dual = np.abs(h["cap_dual"].to_numpy())
-        ax2.bar(HOURS, dual, width=0.7, color=col)
-        ax2.set_ylabel("Cap dual (DKK/kW)")
-        ax2.set_title("Value of 1 kW more cap in each hour", loc="left", color=INK_2, fontsize=9)
-        _hour_axis(ax2)
-    else:
-        _hour_axis(ax)
-    fig.suptitle(title, x=0.01, ha="left", fontweight="bold")
+    fig.suptitle(f"{MODEL_NAMES[result.name]} · import at the DSO meter", x=0.01, ha="left", fontweight="bold")
     fig.legend(loc="outside lower center", ncol=2)
     return fig
 
 
-def plot_costs(result: DispatchResult, reference: DispatchResult | None = None):
-    m, col = result.members, _color(result)
-    order = _member_order(m)
-    shared = "internal_payment" in m
-    grid_col, grid_label = ("internal_payment", "Internal payment (λ settlement)") if shared else ("grid_cost", "Grid bill")
-    parts = [("discomfort_cost", "Discomfort", DISCOMFORT_COLOR), ("pv_cost", "PV production cost", PV_COLOR),
-             (grid_col, grid_label, col)]
+def plot_prices(result: DispatchResult, reference: DispatchResult | None = None) -> plt.Figure:
+    """The price the members pay in every hour, against the day-ahead price (with the discounted import and export
+    prices around it). For C this is the internal price, and a second panel shows the value of one more kW of cap.
+    For a dynamic-pricing variant it is the posted price, with C's internal price in grey for comparison, and the
+    second panel shows the manager's earnings in every hour next to C's (a MILP has no duals, so no cap value)."""
+    h, s, color = result.hourly, result.summary, MODEL_COLORS[result.name]
+    p = h["price"].to_numpy()
+    has_cap_values = "cap_dual" in h
+    shown = [result] + ([reference] if reference is not None else [])
+    fig, table_ax, panels = _new_figure(9, [3.2, 1.6], table_rows=len(shown))
+    ax_price, ax_lower = panels
 
-    fig, ax = plt.subplots(figsize=(9, 4.4), layout="constrained")
-    x = np.arange(len(order))
-    pos, neg = np.zeros(len(order)), np.zeros(len(order))
-    for colname, label, color in parts:
-        v = m.loc[order, colname].to_numpy()
-        bottom = np.where(v >= 0, pos, neg)
-        ax.bar(x, v, bottom=bottom, width=0.7, color=color, label=label, edgecolor="white", linewidth=1)
-        pos, neg = np.where(v >= 0, pos + v, pos), np.where(v < 0, neg + v, neg)
-    total = m.loc[order, "total_cost"].to_numpy()
-    ax.scatter(x, total, marker="_", s=260, color=INK, linewidths=2, zorder=3, label=f"Net cost, {result.name}")
-    if reference is not None:
-        ref = reference.members.loc[order, "total_cost"].to_numpy()
-        ax.scatter(x, ref, marker="D", s=26, facecolor="white", edgecolor=INK, linewidths=1.2, zorder=4,
-                   label=f"Net cost, {reference.name} (no contract)")
-        worse = [n for n, a, b in zip(order, total, ref) if a > b + 1e-6]
-        title = (f"{result.name}: {len(worse)} of {len(order)} members pay more than without a contract "
-                 f"(dash above diamond)")
+    rows = [[MODEL_NAMES[r.name], _dkk(r.summary["payments"]), _dkk(r.summary["grid_bill"]),
+             _dkk(r.summary["manager_budget"])]
+            for r in shown]
+    _table(table_ax, ["Model", "Member payments\n(DKK)", "Grid bill\n(DKK)", "Manager budget\n(DKK)"], rows,
+           [r.name for r in shown])
+
+    ax_price.step(HOURS, p + s["tau_imp"], where="mid", color=REFERENCE_GREY, ls=":", lw=1.2,
+                  label="Import price (day-ahead + discounted import tariff)")
+    ax_price.step(HOURS, p, where="mid", color=INK_2, lw=1.5, label="Day-ahead price")
+    ax_price.step(HOURS, p - s["tau_exp"], where="mid", color=REFERENCE_GREY, ls=(0, (1, 3)), lw=1.2,
+                  label="Export price (day-ahead - discounted export tariff)")
+    if reference is not None:   # drawn on top and dashed, so it stays visible where both prices are equal
+        ax_price.step(HOURS, reference.hourly["internal_price"], where="mid", color=REFERENCE_GREY, ls="--", lw=1.5,
+                      zorder=3, label=f"{MODEL_NAMES[reference.name]}: internal price")
+    price_name = "posted price" if reference is not None else "internal price"
+    ax_price.step(HOURS, h["internal_price"], where="mid", color=color,
+                  label=f"{MODEL_NAMES[result.name]}: {price_name}")
+    ax_price.set_ylabel("Price (DKK/kWh)")
+
+    if has_cap_values:
+        ax_lower.bar(HOURS, np.abs(h["cap_dual"].to_numpy()), width=0.7, color=color, edgecolor="white", linewidth=1,
+                     label="Value of 1 kW more cap")
+        ax_lower.set_ylabel("Cap value (DKK/kW)")
     else:
-        top = order[int(np.argmax(total))]
-        title = f"{result.name}: member costs range {total.min():.1f}–{total.max():.1f} DKK/day; {top} pays most"
-    for b in _slope_breaks(m, order):
-        ax.axvline(b, color=INK_3, lw=0.8)
-    for i0, i1 in zip([-0.5] + _slope_breaks(m, order), _slope_breaks(m, order) + [len(order) - 0.5]):
-        ax.text((i0 + i1) / 2, 1.0, f"$c^L$ = {m.loc[order[int(i0 + 0.5)], 'slope']:g}", ha="center", va="bottom",
-                transform=ax.get_xaxis_transform(), color=INK_2, fontsize=8)
-    ax.axhline(0, color=INK_3, lw=0.8)
-    ax.set_xticks(x, order, rotation=45, ha="right")
-    ax.set_xlim(-0.6, len(order) - 0.4)
-    ax.set_ylabel("Daily cost (DKK)")
-    ax.grid(axis="x", visible=False)
-    fig.suptitle(title, x=0.01, ha="left", fontweight="bold")
-    fig.legend(loc="outside lower center", ncol=3)
+        # Manager earnings per hour: > 0 the manager keeps money, < 0 it pays out more than the grid bill
+        width = 0.4 if reference is not None else 0.7
+        offset = width / 2 if reference is not None else 0.0
+        ax_lower.bar(HOURS - offset, h["manager_earnings"], width=width, color=color, edgecolor="white", linewidth=1,
+                     label=f"{MODEL_NAMES[result.name]}: manager earnings")
+        if reference is not None:
+            ax_lower.bar(HOURS + offset, reference.hourly["manager_earnings"], width=width, color=REFERENCE_GREY,
+                         edgecolor="white", linewidth=1, label=f"{MODEL_NAMES[reference.name]}: manager earnings")
+        ax_lower.axhline(0, color=INK_3, lw=0.8)
+        ax_lower.set_ylabel("Manager earnings (DKK)")
+    ax_price.tick_params(labelbottom=False)
+    _hour_axis(ax_lower)
+    title = "internal price and value of the cap" if has_cap_values else "posted price and manager earnings"
+    fig.suptitle(f"{MODEL_NAMES[result.name]} · {title}", x=0.01, ha="left", fontweight="bold")
+    fig.legend(loc="outside lower center", ncol=2)
     return fig
-
-
-def plot_load_shift(result: DispatchResult, reference: DispatchResult | None = None):
-    m, mh = result.members, result.member_hourly
-    order = _member_order(m)
-    dev = (mh.assign(dev=mh["load"] - mh["reference"]).pivot(index="member", columns="hour", values="dev")
-           .loc[order].to_numpy())
-    fig, ax = plt.subplots(figsize=(9, 5.2), layout="constrained")
-    im = ax.imshow(dev, aspect="auto", cmap=DIVERGING, vmin=-1.0, vmax=1.0, interpolation="nearest")
-    for b in _slope_breaks(m, order):
-        ax.axhline(b, color="white", lw=2.5)
-    ax.set_yticks(range(len(order)), order)
-    ax.set_xticks(range(0, 24, 2))
-    ax.set_xlabel("Hour of the day")
-    ax.grid(False)
-    for side in ("left", "bottom"):
-        ax.spines[side].set_visible(False)
-    cb = fig.colorbar(im, ax=ax, shrink=0.85, pad=0.01)
-    cb.set_label("Load − reference load (kWh)")
-    ax.text(1.0, 1.01, "blue: consumes less than preferred · red: more", transform=ax.transAxes, ha="right",
-            va="bottom", color=INK_2, fontsize=8)
-    cb.outline.set_visible(False)
-
-    total = np.abs(dev).sum()
-    by_slope = {}
-    for n, row in zip(order, np.abs(dev)):
-        by_slope[m.loc[n, "slope"]] = by_slope.get(m.loc[n, "slope"], 0.0) + row.sum()
-    if total > 1e-6:
-        top = max(by_slope, key=by_slope.get)
-        title = (f"{result.name}: {total:.1f} kWh of deviation from the reference; "
-                 f"{100 * by_slope[top] / total:.0f}% from the $c^L$ = {top:g} members")
-    else:
-        title = f"{result.name}: every member keeps its reference profile"
-    fig.suptitle(title, x=0.01, ha="left", fontweight="bold")
-    return fig
-
-
-FIGURES = {"imports_vs_cap": plot_imports_vs_cap, "prices": plot_prices, "costs": plot_costs,
-           "load_shift": plot_load_shift}
-
-
-def plot_model(result: DispatchResult, reference: DispatchResult | None, out_dir: Path | str,
-               show: bool = False, tag: str = "q1") -> list[Path]:
-    """Draw, save (PDF + PNG) and optionally show the four figures of one model."""
-    if not show:
-        plt.switch_backend("Agg")      # never open windows (scripts, agents, CI)
-    _style()
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{tag}_{result.config.name}".replace("^", "").replace(",", "_")
-    paths = []
-    for name, fn in FIGURES.items():
-        fig = fn(result, reference)
-        for ext in ("pdf", "png"):
-            path = out_dir / f"{stem}_{name}.{ext}"
-            fig.savefig(path, dpi=200 if ext == "png" else None)
-            paths.append(path)
-    if show:
-        plt.show()
-    plt.close("all")
-    return paths
-
-
-def _save(figs: dict, out_dir: Path | str, show: bool) -> list[Path]:
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for stem, fig in figs.items():
-        for ext in ("pdf", "png"):
-            path = out_dir / f"{stem}.{ext}"
-            fig.savefig(path, dpi=200 if ext == "png" else None)
-            paths.append(path)
-    if show:
-        plt.show()
-    plt.close("all")
-    return paths
 
 
 # ---------------------------------------------------------------------------------------------------- comparison
-def plot_compare_benefits(members):
-    """Per member: what C's dual settlement gains (> 0) or loses against no contract (R) and against signing alone (I)."""
-    order = _member_order(members)
+def plot_member_costs(res: CompareResult) -> plt.Figure:
+    """Every member's daily cost under R, I and C (under C: its local cost plus its payment to the manager)."""
+    m = res.members
+    order = _member_order(m)
+    fig, table_ax, (ax,) = _new_figure(10, [3.8], table_rows=3)
+
+    not_worse_off_than_R = {
+        "R": "-",
+        "I": str(int((m["cost_I"] <= m["cost_R"] + IR_TOL).sum())),
+        "C": str(int(m["IR_R"].sum())),
+    }
+    rows = []
+    for name, result in (("R", res.R), ("I", res.I), ("C", res.C)):
+        rows.append([MODEL_NAMES[name], f"{result.summary['total_cost']:.2f}", f"{result.summary['local_cost']:.2f}",
+                     f"{result.summary['grid_bill']:.2f}", not_worse_off_than_R[name]])
+    _table(table_ax, ["Model", "Total cost\n(DKK)", "Local cost\n(DKK)", "Grid bill\n(DKK)",
+                      "Members not worse off\nthan with no contract"], rows, ["R", "I", "C"])
+
     x = np.arange(len(order))
-    w = 0.38
-    fig, ax = plt.subplots(figsize=(9, 4.4), layout="constrained")
-    b_r = members.loc[order, "benefit_vs_R"].to_numpy()
-    b_i = members.loc[order, "benefit_vs_I"].to_numpy()
-    ax.bar(x - w / 2, b_r, width=w, color=MODEL_COLORS["R"], label="Benefit of C vs R (no contract)",
-           edgecolor="white", linewidth=1)
-    ax.bar(x + w / 2, b_i, width=w, color=MODEL_COLORS["I"], label="Benefit of C vs I (signing alone)",
-           edgecolor="white", linewidth=1)
-    both = members.loc[order, "IR_both"].to_numpy()
-    top = np.maximum(b_r, b_i)
-    ax.scatter(x[both], top[both] + 1.0, marker="v", s=40, color=MODEL_COLORS["C"], zorder=3,
-               label="Gains against both")
-    ax.axhline(0, color=INK_3, lw=0.8)
-    for b in _slope_breaks(members, order):
-        ax.axvline(b, color=INK_3, lw=0.8)
-    for i0, i1 in zip([-0.5] + _slope_breaks(members, order), _slope_breaks(members, order) + [len(order) - 0.5]):
-        ax.text((i0 + i1) / 2, 1.0, f"$c^L$ = {members.loc[order[int(i0 + 0.5)], 'slope']:g}", ha="center",
-                va="bottom", transform=ax.get_xaxis_transform(), color=INK_2, fontsize=8)
-    ax.set_xticks(x, order, rotation=45, ha="right")
-    ax.set_xlim(-0.6, len(order) - 0.4)
-    ax.set_ylabel("Benefit under C's settlement (DKK/day)")
-    ax.grid(axis="x", visible=False)
-    n_r, n_i, n_b = int(members["IR_R"].sum()), int(members["IR_I"].sum()), int(both.sum())
-    names = ", ".join(n for n, f in zip(order, both) if f)
-    fig.suptitle(f"C: {n_r} of {len(order)} members gain vs R, {n_i} vs I; only {n_b} gain against both"
-                 + (f" ({names})" if n_b <= 4 else ""), x=0.01, ha="left", fontweight="bold")
+    width = 0.27
+    for k, (name, column) in enumerate((("R", "cost_R"), ("I", "cost_I"), ("C", "settled_C"))):
+        ax.bar(x + (k - 1) * width, m.loc[order, column], width=width, color=MODEL_COLORS[name],
+               edgecolor="white", linewidth=1, label=MODEL_NAMES[name])
+    _member_axis(ax, m, order)
+    ax.set_ylabel("Daily cost (DKK)")
+    fig.suptitle("Daily cost of every member", x=0.01, ha="left", fontweight="bold")
     fig.legend(loc="outside lower center", ncol=3)
     return fig
 
 
-def plot_compare_matrix(matrix):
-    """Slope x asset class: benefit of C's settlement vs R and vs I. Shows that neither dimension alone decides."""
-    from matplotlib.patches import Rectangle
+def _member_axis(ax, members, order: list[str]) -> None:
+    """Member names on the x-axis, a thin line between the four slope classes and the slope written above each."""
+    slopes = members.loc[order, "slope"].to_numpy()
+    for i in range(1, len(order)):
+        if slopes[i] != slopes[i - 1]:
+            ax.axvline(i - 0.5, color=INK_3, lw=0.8)
+    for slope in np.unique(slopes):
+        centre = np.mean(np.flatnonzero(slopes == slope))
+        ax.text(centre, 1.0, f"disutility slope {slope:g} DKK/kWh", ha="center", va="bottom",
+                transform=ax.get_xaxis_transform(), color=INK_2, fontsize=8)
+    ax.axhline(0, color=INK_3, lw=0.8)
+    ax.set_xticks(np.arange(len(order)), order, rotation=45, ha="right")
+    ax.set_xlim(-0.6, len(order) - 0.4)
+    ax.grid(axis="x", visible=False)
 
-    from src.compare import ASSET_CLASSES
-    slopes = sorted(matrix["slope"].unique())
-    piv = {b: matrix.pivot(index="slope", columns="asset_class", values=f"benefit_vs_{b}").loc[slopes, ASSET_CLASSES]
-           for b in ("R", "I")}
-    ir = {b: matrix.pivot(index="slope", columns="asset_class", values=f"IR_{b}").loc[slopes, ASSET_CLASSES]
-          for b in ("R", "I")}
-    lim = max(abs(piv["R"].to_numpy()).max(), abs(piv["I"].to_numpy()).max())
-    cmap = DIVERGING.reversed()                       # blue = gain (> 0), red = loss, grey = 0
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4.2), layout="constrained")
-    for ax, b, label in ((axes[0], "R", "against R (no contract)"), (axes[1], "I", "against I (signing alone)")):
-        data = piv[b].to_numpy()
-        im = ax.imshow(data, cmap=cmap, vmin=-lim, vmax=lim, aspect="auto")
-        for i in range(data.shape[0]):
-            for j in range(data.shape[1]):
-                v = data[i, j]
-                ax.text(j, i, f"{v:+.2f}", ha="center", va="center", fontsize=9,
-                        color="white" if abs(v) > 0.6 * lim else INK)
-                if bool(ir[b].iloc[i, j]):            # not worse off: bold outline
-                    ax.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False, ec=INK, lw=2.2))
-        ax.set_xticks(range(len(ASSET_CLASSES)), ASSET_CLASSES)
-        ax.set_yticks(range(len(slopes)), [f"$c^L$ = {s:g}" for s in slopes])
-        ax.set_title(f"Benefit {label}: {int(ir[b].to_numpy().sum())} of {data.size} not worse off",
-                     loc="left", color=INK_2, fontsize=9)
-        ax.grid(False)
-        for side in ("left", "bottom"):
-            ax.spines[side].set_visible(False)
-    cb = fig.colorbar(im, ax=axes, shrink=0.85, pad=0.01)
-    cb.set_label("Benefit (DKK/day)")
-    cb.outline.set_visible(False)
-    axes[1].text(1.0, 1.08, "blue: gains · red: loses · outlined: not worse off", transform=axes[1].transAxes,
-                 ha="right", va="bottom", color=INK_2, fontsize=8)
-    fig.suptitle("C: who gains depends on slope and assets together, and on the outside option", x=0.01,
-                 ha="left", fontweight="bold")
+
+# ---------------------------------------------------------------------------------------------------- Question 2
+PRICING_SHOWN = ("C", "DP^BB", "DP^BB,IR", "DP^BB,IR-fee")   # the models in the Question 2 figures, step by step
+
+
+def plot_member_benefits(res: PricingComparison) -> plt.Figure:
+    """Every member's benefit against R (cost under R minus its cost under the model; in the fee step, its cost after
+    the fee) under C and the pricing steps. A bar below zero is a member that is worse off than without a contract."""
+    m, s = res.members, res.summary
+    order = _member_order(m)
+    shown = [name for name in PRICING_SHOWN if f"cost_{name}" in m]
+    fig, table_ax, (ax,) = _new_figure(10, [3.8], table_rows=len(shown))
+
+    rows = [[MODEL_NAMES[name], _dkk(s.loc[name, "total_cost"]), f"{int(s.loc[name, 'n_IR_R'])}",
+             _dkk(s.loc[name, "shortfall_vs_R"])] for name in shown]
+    _table(table_ax, ["Model", "Total cost\n(DKK)", "Members not worse off\nthan with no contract",
+                      "Total loss of the\nworse-off members (DKK)"], rows, shown)
+
+    x = np.arange(len(order))
+    width = 0.8 / len(shown)
+    for k, name in enumerate(shown):
+        cost = m["cost_after_fee"] if name == "DP^BB,IR-fee" else m[f"cost_{name}"]
+        benefit = (m["cost_R"] - cost).loc[order]
+        ax.bar(x + (k - (len(shown) - 1) / 2) * width, benefit, width=width, color=MODEL_COLORS[name],
+               edgecolor="white", linewidth=1, label=MODEL_NAMES[name])
+    _member_axis(ax, m, order)
+    ax.set_ylabel("Benefit against no contract (DKK/day)")
+    fig.suptitle("Benefit of every member against no contract", x=0.01, ha="left", fontweight="bold")
+    fig.legend(loc="outside lower center", ncol=2)
     return fig
 
 
-def plot_compare(res, out_dir: Path | str, show: bool = False) -> list[Path]:
-    """Save (and optionally show) the Q1 comparison figures."""
-    if not show:
-        plt.switch_backend("Agg")
-    _style()
-    return _save({"q1_compare_benefits": plot_compare_benefits(res.members),
-                  "q1_compare_benefit_matrix": plot_compare_matrix(res.matrix)}, out_dir, show)
+def plot_pricing_cap_sweep(res: PricingCapSweep) -> plt.Figure:
+    """Total cost (top) and members not worse off than R (bottom) of C and the pricing steps along the cap factor.
+    The fee step costs the same as DP^BB (fees change no schedule), so it is shown in the bottom panel only; DP^BB,IR
+    is drawn as markers, because it exists only where one uniform price can make everybody IR. A step with no solution
+    at a cap factor is marked with a cross on the bottom panel."""
+    t = res.table
+    fig, _, (ax_cost, ax_ir) = _new_figure(8, [2.8, 2.2])
+    r = t[t["model"] == "R"].sort_values("cap_factor")
+    ax_cost.plot(r["cap_factor"], r["total_cost"], "--", color=MODEL_COLORS["R"], marker="o", ms=4,
+                 label=MODEL_NAMES["R"])
+    for name in PRICING_SHOWN:
+        d = t[t["model"] == name].sort_values("cap_factor")
+        color = MODEL_COLORS[name]
+        uniform_ir = name == "DP^BB,IR"
+        style = dict(color=color, marker="s" if uniform_ir else "o", ms=7 if uniform_ir else 4,
+                     ls="none" if uniform_ir else "-", zorder=3 if uniform_ir else 2)
+        if name != "DP^BB,IR-fee":
+            ax_cost.plot(d["cap_factor"], d["total_cost"], **style)
+        ax_ir.plot(d["cap_factor"], d["n_IR_R"], label=MODEL_NAMES[name], **style)
+        unsolved = d[d["total_cost"].isna()]
+        ax_ir.plot(unsolved["cap_factor"], np.zeros(len(unsolved)), "x", color=color, ms=8, mew=2)
+    for ax in (ax_cost, ax_ir):
+        ax.axvline(1.3, color=REFERENCE_GREY, lw=1.0, ls=":", zorder=0)
+    ax_cost.set_title("Community: total cost", loc="left", color=INK_2)
+    ax_cost.set_ylabel("Total cost (DKK)")
+    ax_cost.tick_params(labelbottom=False)
+    ax_ir.set_title("Members not worse off than with no contract (cross: no solution)", loc="left", color=INK_2)
+    ax_ir.set_ylabel("Members")
+    ax_ir.set_ylim(-1, 17)
+    ax_ir.set_xlabel(r"Cap energy factor $f$ (cap = $f$ $\times$ daily import with no contract / 24 h; "
+                     "base case 1.3, dotted)")
+    fig.suptitle("Dynamic pricing along the cap", x=0.01, ha="left", fontweight="bold")
+    fig.legend(loc="outside lower center", ncol=2)
+    return fig
 
 
 # ---------------------------------------------------------------------------------------------------- sweeps
-def _sweep_title(res) -> str:
-    """One sentence per contract model, generated from the break-evens (so the title always matches the CSV)."""
-    spec, be = res.spec, res.breakevens
-    parts = []
-    for m in ("C", "I"):
-        b = be[(be["model"] == m) & (be["event"].str.startswith("value_vs_R"))]
-        if b.empty:
-            continue
-        cross = b[b["value"].notna()]
-        if len(cross):
-            r = cross.iloc[0]
-            # approximate: the midpoint of a bisected bracket is not an exact boundary (R-Q1-021)
-            side = "above" if r["direction"] == "starts paying" else "below"
-            parts.append(f"{m} beats R {side} {spec.symbol}* ≈ {r['value']:.3f}")
-        else:
-            parts.append(f"{m} {'beats R everywhere' if b.iloc[0]['direction'] == 'always' else 'never beats R'}")
-    # A DSO metric that does not move along the sweep is a result too (e.g. beta pays for, but does not buy, flexibility)
-    t = res.table[res.table["model"].isin(["I", "C"])]
-    flat = all(t.groupby("model")[col].agg(lambda x: x.max() - x.min()).max() < 1e-3
-               for col in ("energy_above_cap", "peak_import"))
-    if flat:
-        parts.append(f"the DSO metrics do not move with {spec.symbol}")
-    return "; ".join(parts)
+SWEEP_PANELS = {
+    "total_cost": ("Total cost (DKK)", "Community: total cost"),
+    "energy_above_cap": ("Energy (kWh)", "DSO: energy imported above the cap"),
+    "peak_import": ("Power (kW)", "DSO: peak import"),
+}
 
 
-def plot_sweep_figure(res):
+def plot_sweep(res: SweepResult) -> plt.Figure:
+    """The metrics of R, I and C at every value of the swept contract term (one panel per metric)."""
     spec, t = res.spec, res.table
-    fig, axes = plt.subplots(3, 1, figsize=(8, 8.2), sharex=True, layout="constrained",
-                             gridspec_kw={"height_ratios": [1.4, 1, 1]})
-    panels = [("total_cost", "Cost (DKK)", "Community view: total economic cost"),
-              ("energy_above_cap", "Energy (kWh)", "DSO view: energy imported above the cap"),
-              ("peak_import", "Power (kW)", "DSO view: peak import at the connection point")]
-    for ax, (col, ylabel, title) in zip(axes, panels):
-        ax.set_title(title, loc="left", color=INK_2, fontsize=9)
-        for m in ("R", "I", "C"):
-            d = t[t["model"] == m].sort_values("value")
-            if d.empty:
-                continue
-            ls = "--" if m == "R" else "-"
-            ax.plot(d["value"], d[col], ls, color=MODEL_COLORS[m], marker="o", ms=4, lw=2,
-                    label=f"{m}" + (" (no contract)" if m == "R" else (" (individual)" if m == "I" else " (community)")))
+    fig, _, axes = _new_figure(8, [2.6] * len(spec.panels))
+    for ax, metric in zip(axes, spec.panels):
+        ylabel, title = SWEEP_PANELS[metric]
+        for name in ("R", "I", "C"):
+            d = t[t["model"] == name].sort_values("value")
+            ax.plot(d["value"], d[metric], "--" if name == "R" else "-", color=MODEL_COLORS[name], marker="o",
+                    ms=4, lw=2, label=MODEL_NAMES[name])
+        if metric == "peak_import":
+            d = t[t["model"] == "R"].sort_values("value")
+            ax.plot(d["value"], d["cap_kW"], color=INK, ls=(0, (4, 3)), lw=1.2, label="Cap")
+        ax.axvline(spec.base_value, color=REFERENCE_GREY, lw=1.0, ls=":", zorder=0, label="Base case")
+        ax.set_title(title, loc="left", color=INK_2)
         ax.set_ylabel(ylabel)
-        ax.axvline(spec.base_value, color=REF_GREY, lw=1.0, ls=":", zorder=0)
-    # the cap itself in the peak panel (it moves with f in the cap sweep)
-    d_r = t[t["model"] == "R"].sort_values("value")
-    axes[2].plot(d_r["value"], d_r["cap_kW"], color=INK, ls=(0, (4, 3)), lw=1.2, label="Cap")
-    # break-evens of the community cost
-    be = res.breakevens
-    crossings = be[be["event"].str.startswith("value_vs_R") & be["value"].notna()].sort_values("value")
-    for i, (_, b) in enumerate(crossings.iterrows()):   # staggered vertically so neighbouring labels never collide
-        axes[0].axvline(b["value"], color=MODEL_COLORS[b["model"]], ls=":", lw=1.2)
-        axes[0].annotate(f"{b['model']} = R at {spec.symbol} ≈ {b['value']:.3f}", (b["value"], 1.0),
-                         xycoords=("data", "axes fraction"), xytext=(3, -12 - 13 * i), textcoords="offset points",
-                         color=INK_2, fontsize=8)
-    axes[0].annotate("base case", (spec.base_value, 0.0), xycoords=("data", "axes fraction"), xytext=(3, 4),
-                     textcoords="offset points", color=INK_3, fontsize=8)
     if spec.log_x:
         axes[-1].set_xscale("log")
-        ticks = [v for v in (0.25, 0.5, 1, 2, 4, 5, 10, 20) if min(spec.values) <= v <= max(spec.values)]
-        axes[-1].set_xticks(ticks, [f"{v:g}" for v in ticks])
-        axes[-1].minorticks_off()
-    if spec.param == "cap_factor":
-        r = d_r.iloc[0]
-        k = r["cap_kW"] / r["value"]                      # kW per unit of f
-        top = axes[0].secondary_xaxis("top", functions=(lambda f: f * k, lambda c: c / k))
-        top.set_xlabel("Cap (kW)", color=INK_2)
     axes[-1].set_xlabel(spec.label)
-    fig.suptitle(_sweep_title(res), x=0.01, ha="left", fontweight="bold")
-    handles, labels = axes[2].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="outside lower center", ncol=4)
+    for ax in axes[:-1]:
+        ax.tick_params(labelbottom=False)
+    fig.suptitle(f"Sensitivity to the {spec.title}", x=0.01, ha="left", fontweight="bold")
+    handles, labels = axes[-1].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="outside lower center", ncol=len(labels))
     return fig
-
-
-def plot_sweep(res, out_dir: Path | str, show: bool = False) -> list[Path]:
-    """Save (and optionally show) the figure of one contract sweep."""
-    if not show:
-        plt.switch_backend("Agg")
-    _style()
-    return _save({f"q1_sweep_{res.spec.name}": plot_sweep_figure(res)}, out_dir, show)
