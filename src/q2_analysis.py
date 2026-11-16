@@ -15,13 +15,17 @@ Metrics (costs in DKK; R at the same contract terms is the reference for individ
                          left empty where C does not save money over R (the share would have no meaning)
     manager_budget       payments - grid bill (0 under budget balance); for the pricing steps the bill is rebuilt
                          from the net demand outside the model, so a balanced budget cannot rest on an inflated bill
-    n_IR_R, n_IR_I       members not worse off than under R / under I
+    n_IR_R, n_IR_I       members not worse off than under R / under I (R is the IR benchmark of the models, D18)
     shortfall_vs_R       what the worse-off members lack to be as well off as under R
     blocking_members     the members with a shortfall
-For the fee step, a member's cost is its cost after its fee. The fees change no schedule, so its cost before the
-fees is the DP^BB cost, and the fees give exactly DP^BB's shortfall back to DP^BB's blocking members.
+These four use each member's final cost: in the fee step, its cost after its fee. (The fee variant's own summary
+counts n_IR_R and the blocking members before the fees.) Where DP^BB beats R the fee step's aggregate condition does
+not bind, so the fee step has DP^BB's welfare; started from DP^BB's solution it returns that solution, and the fees
+give DP^BB's shortfall back to DP^BB's blocking members.
     energy_above_cap, peak_import, load_deviation_kWh   the DSO's view and the flexibility used
     max_price_diff_vs_C  largest gap between the posted price and C's internal price (DKK/kWh)
+    status, mip_gap      how the solve ended (OPTIMAL, TIME_LIMIT, INFEASIBLE, NO_SOLUTION_IN_TIME in pricing.py)
+    max_complementarity_residual, max_strong_duality_residual   exactness of the KKT reformulation (zero when exact)
 """
 from __future__ import annotations
 
@@ -35,19 +39,19 @@ from src.compare import asset_class
 from src.experiments import SWEEPS
 from src.models.config import CONFIGS, IR_TOL, DispatchConfig
 from src.models.dispatch import DispatchResult, solve
-from src.models.pricing import TIME_LIMIT_S, ModelNotSolved, solve_pricing
+from src.models.pricing import OPTIMAL, TIME_LIMIT_S, ModelNotSolved, solve_pricing
 
 # (name in the report, variant key in PRICING_CONFIGS), in the order the requirements are added
 STEPS = (("DP", "DP"), ("DP^BB", "DP_BB"), ("DP^BB,IR", "DP_BB_IR"), ("DP^BB,IR-fee", "DP_BB_IR_fee"))
 PREVIOUS_STEP = {"DP": "C", "DP^BB": "DP", "DP^BB,IR": "DP^BB", "DP^BB,IR-fee": "DP^BB"}
 CAP_FACTORS = (0.9, 1.1, 1.3, 1.6, 2.0, 2.5, 3.0)
-SWEEP_TIME_LIMIT_S = 300   # per MILP in the sweep, so that the whole study stays near one hour
+SWEEP_TIME_LIMIT_S = 300   # per MILP in the sweep, so that the whole study takes about 25 min
 
 
 @dataclass
 class PricingComparison:
     results: dict[str, DispatchResult]   # the models that were solved
-    status: dict[str, str]               # every model: "optimal", "time limit" or why there is no solution
+    status: dict[str, str]               # every model: how its solve ended (status words in pricing.py)
     summary: pd.DataFrame                # one row per model
     members: pd.DataFrame                # one row per member
 
@@ -85,24 +89,21 @@ def _solve_q1_models(community, contract: DispatchConfig) -> dict[str, DispatchR
 
 
 def _solve_steps(community, contract: DispatchConfig, results: dict, status: dict, time_limit_s: float) -> None:
-    """Solve the pricing steps in order. The IR steps start from the DP^BB solution."""
+    """Solve the pricing steps in order. The IR steps start from the DP^BB solution, or from C's when DP^BB has none,
+    so that every step is attempted at every cap."""
     for name, key in STEPS:
-        needs_start = key in ("DP_BB_IR", "DP_BB_IR_fee")
-        if needs_start and "DP^BB" not in results:
-            status[name] = "not solved (DP^BB has no solution)"
-            continue
-        start = results["DP^BB"] if needs_start else None
+        start = results.get("DP^BB", results["C"]) if key in ("DP_BB_IR", "DP_BB_IR_fee") else None
         try:
             results[name] = solve_pricing(community, key, contract, start, time_limit_s)
             status[name] = results[name].summary["status"]
         except ModelNotSolved as err:
-            status[name] = str(err).split(": ", 1)[1]   # e.g. "no solution (none found within the time limit ...)"
+            status[name] = err.status
 
 
 def run_pricing_comparison(community) -> PricingComparison:
     """The base case: R, I and C from Question 1, then the pricing steps."""
     results = _solve_q1_models(community, CONFIGS["C"])
-    status = {name: "optimal" for name in results}
+    status = {name: OPTIMAL for name in results}
     _solve_steps(community, CONFIGS["C"], results, status, TIME_LIMIT_S)
     summary = pd.DataFrame([_model_row(name, results, status) for name in status]).set_index("model")
     return PricingComparison(results, status, summary, _member_costs(results))
@@ -115,7 +116,7 @@ def run_pricing_cap_sweep(community) -> PricingCapSweep:
     for factor in CAP_FACTORS:
         contract = spec.to_config(CONFIGS["C"], factor, f_base)
         results = _solve_q1_models(community, contract)
-        status = {name: "optimal" for name in results}
+        status = {name: OPTIMAL for name in results}
         _solve_steps(community, contract, results, status, SWEEP_TIME_LIMIT_S)
         for name in status:
             rows.append({"cap_factor": factor, **_model_row(name, results, status)})
@@ -155,6 +156,8 @@ def _model_row(name: str, results: dict, status: dict) -> dict:
     row["load_deviation_kWh"] = s["load_deviation_kWh"]
     row["max_price_diff_vs_C"] = s.get("max_price_diff_vs_C", np.nan)
     row["mip_gap"] = s.get("mip_gap", np.nan)
+    row["max_complementarity_residual"] = s.get("max_complementarity_residual", np.nan)
+    row["max_strong_duality_residual"] = s.get("max_strong_duality_residual", np.nan)
     return row
 
 
@@ -192,7 +195,10 @@ def print_pricing_comparison(res: PricingComparison) -> None:
 
 def print_pricing_cap_sweep(res: PricingCapSweep) -> None:
     pd.set_option("display.width", 200)
-    columns = ["cap_factor", "model", "status", "total_cost", "cost_vs_C", "n_IR_R", "shortfall_vs_R",
+    columns = ["cap_factor", "model", "status", "total_cost", "cost_vs_C", "n_IR_R", "n_IR_I", "shortfall_vs_R",
                "blocking_members"]
     print("\n========== Q2: THE PRICING STEPS ALONG THE CAP FACTOR f ==========")
     print(res.table[columns].round(2).to_string(index=False))
+    print(f"\nLargest KKT residuals over the solved steps: complementarity "
+          f"{res.table['max_complementarity_residual'].max():.1e}, strong duality "
+          f"{res.table['max_strong_duality_residual'].max():.1e}")

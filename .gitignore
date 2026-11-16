@@ -85,4 +85,7 @@ gurobi.log
 # ==========================================
 #data/
 output/
-results/
+docs/
+CLAUDE.md
+AGENTS.md
+README_initial.md

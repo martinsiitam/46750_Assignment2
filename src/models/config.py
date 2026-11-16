@@ -21,6 +21,10 @@ from dataclasses import dataclass
 
 DT = 1.0        # length of one time step in hours (so kW and kWh per hour are the same number)
 IR_TOL = 1e-6   # DKK: a member whose cost is at most this much above its benchmark counts as "not worse off"
+CAP_TOL_KW = 1e-4            # kW: an import counts as "above the cap" only when it exceeds the cap by more than this
+CAP_BINDING_TOL_KW = 1e-6    # kW: the import below the cap counts as "at the cap" when it is this close to it
+PRICE_DIFF_TOL = 1e-4        # DKK/kWh: a posted price counts as different from C's when the gap exceeds this
+OPTIMAL_COST_TOL = 1e-8      # DKK: slack on a member's optimal cost when its other optimal schedules are searched
 
 
 @dataclass(frozen=True)

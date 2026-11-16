@@ -28,7 +28,9 @@ Dual variables (all >= 0, except the three battery-balance duals, which can have
     dual_pv_max[t], dual_pv_min[t]           PV between zero and the available PV
     dual_charge_max/min[t], dual_discharge_max/min[t]   battery power limits
     dual_soc_max/min[k]                      battery state of charge between empty and full (k = 0 ... 24)
-    dual_storage[t]                          battery energy balance from hour t to t + 1: value of stored energy
+    dual_storage[t]                          battery energy balance from hour t to t + 1; minus this dual is the value
+                                             of one more kWh stored at the end of hour t (it is negative when stored
+                                             energy is worth something)
     dual_soc_initial, dual_soc_final         initial state of charge, and end of day equal to the start
 """
 from __future__ import annotations
@@ -161,7 +163,7 @@ class MemberKKT:
             dual_charge_max, dual_charge_min = self._dual(f"dual_charge_max[{t}]"), self._dual(f"dual_charge_min[{t}]")
             dual_dis_max, dual_dis_min = self._dual(f"dual_discharge_max[{t}]"), self._dual(f"dual_discharge_min[{t}]")
             # Stationarity of charging: buying one kWh at the price must balance the energy it adds to the battery
-            # (eta_charge kWh, valued by dual_storage) and the charging limits.
+            # (eta_charge kWh, each worth minus dual_storage) and the charging limits.
             self.m.addLConstr(DT * self.price[t] == dual_charge_min - dual_charge_max
                               - DT * eta_charge * dual_storage[t], name=f"{d.consumer_id}_stationarity_charge[{t}]")
             # Stationarity of discharging: selling one kWh at the price must balance the energy it takes from the

@@ -23,11 +23,8 @@ import numpy as np
 import pandas as pd
 from gurobipy import GRB
 
-from src.models.config import CONFIGS, DT, DispatchConfig
+from src.models.config import CAP_BINDING_TOL_KW, CAP_TOL_KW, CONFIGS, DT, DispatchConfig
 from src.models.member import MemberModel
-
-CAP_TOL_KW = 1e-4   # an import counts as "above the cap" only when it exceeds the cap by more than this
-PRICE_TOL = 1e-6    # DKK/kWh: two prices closer than this count as equal
 
 
 @dataclass
@@ -46,17 +43,15 @@ class DispatchResult:
         return self.config.name
 
     def save(self, folder: Path | str) -> list[Path]:
-        """Write summary.csv, members.csv and hourly.csv (and, for dynamic pricing, indifferent_hours.csv)."""
+        """Write summary.csv, members.csv, hourly.csv and member_hourly.csv (the dispatch of every member in every
+        hour; for dynamic pricing also the column "indifferent")."""
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
-        paths = [folder / "summary.csv", folder / "members.csv", folder / "hourly.csv"]
+        paths = [folder / "summary.csv", folder / "members.csv", folder / "hourly.csv", folder / "member_hourly.csv"]
         pd.Series(self.summary, name="value").to_csv(paths[0], header=True)
         self.members.to_csv(paths[1])
         self.hourly.to_csv(paths[2])
-        if "indifferent" in self.member_hourly:
-            indifferent = self.member_hourly[self.member_hourly["indifferent"] != ""]
-            paths.append(folder / "indifferent_hours.csv")
-            indifferent[["member", "hour", "indifferent"]].to_csv(paths[-1], index=False)
+        self.member_hourly.to_csv(paths[3], index=False)
         return paths
 
 
@@ -225,6 +220,7 @@ class CommunityDispatch:
             exports = np.maximum(-net_load, 0.0)
         return pd.DataFrame({
             "member": data.consumer_id,
+            "slope": data.linear_disutility,                # discomfort cost, DKK per kWh of deviation
             "hour": list(T),
             "load": values("load"),                         # consumption
             "reference": data.reference_load,               # preferred consumption
@@ -269,25 +265,7 @@ class CommunityDispatch:
             hourly["grid_bill"] = [DT * (hourly["price"].iloc[t] * (imports[t] - exports[t])
                                          + self.shared.tariff_cost(t, *terms).getValue()) for t in T]
             hourly["manager_earnings"] = hourly["payments"] - hourly["grid_bill"]
-            hourly["price_position"] = self._price_positions(prices, hourly["price"].to_numpy())
         return hourly
-
-    def _price_positions(self, prices: np.ndarray, day_ahead: np.ndarray) -> list[str]:
-        """Where the members' price sits in every hour, compared with what the grid offers the community:
-        at the import price (day-ahead + import tariff), at the export price (day-ahead - export tariff),
-        above the import price (in C this happens exactly when the cap binds), or between the two (set inside the
-        community, with no exchange at the margin)."""
-        positions = []
-        for price, p in zip(prices, day_ahead):
-            if abs(price - (p + self.tau_imp)) <= PRICE_TOL:
-                positions.append("import price")
-            elif abs(price - (p - self.tau_exp)) <= PRICE_TOL:
-                positions.append("export price")
-            elif price > p + self.tau_imp:
-                positions.append("above import price")
-            else:
-                positions.append("between")
-        return positions
 
     def _summary(self, members: pd.DataFrame, member_hourly: pd.DataFrame, hourly: pd.DataFrame) -> dict:
         """Community totals from the community's and the DSO's point of view."""
@@ -329,8 +307,9 @@ class CommunityDispatch:
             "max_exceedance": float(above_cap.max()),                           # kW
             "hours_at_or_above_community_cap": int((imports >= cap - CAP_TOL_KW).sum()),
 
-            # Flexibility: how far the loads moved from their reference profiles (kWh)
+            # Flexibility: how far the loads moved from their reference profiles (kWh), in total and per slope class
             "load_deviation_kWh": float(DT * (member_hourly["load"] - member_hourly["reference"]).abs().sum()),
+            **self._deviation_by_slope(member_hourly),
 
             # Solver
             "solve_time_s": self.m.Runtime,
@@ -340,9 +319,9 @@ class CommunityDispatch:
 
         # Hours in which the import below the cap is at the cap
         if self.shared is not None and self.shared.con_cap is not None:
-            summary["hours_shared_cap_binding"] = int(sum(self.shared.below[t].X >= cap[t] - 1e-6 for t in T))
+            summary["hours_shared_cap_binding"] = int(sum(self.shared.below[t].X >= cap[t] - CAP_BINDING_TOL_KW for t in T))
         if cfg.cap == "individual":
-            at_cap = np.array([[mt.below[t].X >= mt.cap[t] - 1e-6 for t in T] for mt in self.member_meters.values()])
+            at_cap = np.array([[mt.below[t].X >= mt.cap[t] - CAP_BINDING_TOL_KW for t in T] for mt in self.member_meters.values()])
             summary["member_hours_individual_cap_binding"] = int(at_cap.sum())
             summary["hours_any_individual_cap_binding"] = int(at_cap.any(axis=0).sum())
 
@@ -354,6 +333,14 @@ class CommunityDispatch:
             # In C the manager keeps exactly the value of the cap: the sum over hours of cap times cap value.
             summary["congestion_rent"] = float(DT * (hourly["cap"] * hourly["cap_dual"].abs()).sum())
         return summary
+
+    @staticmethod
+    def _deviation_by_slope(member_hourly: pd.DataFrame) -> dict[str, float]:
+        """How far the loads of each slope class moved from their reference profiles over the day (kWh), e.g.
+        load_deviation_kWh_slope_0.25. Along a sweep it shows which classes shift, and in which order."""
+        deviation = DT * (member_hourly["load"] - member_hourly["reference"]).abs()
+        by_slope = deviation.groupby(member_hourly["slope"]).sum()
+        return {f"load_deviation_kWh_slope_{slope:g}": float(kwh) for slope, kwh in by_slope.items()}
 
     def _penalised_excess(self) -> float:
         """Energy imported above the cap over the day (kWh), at the meters that have a cap."""

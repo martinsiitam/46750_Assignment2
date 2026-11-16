@@ -78,7 +78,7 @@ def validate_q2(community) -> bool:
                  f"complementarity residual {s['max_complementarity_residual']:.1e}, "
                  f"strong-duality residual {s['max_strong_duality_residual']:.1e}")
         print(f"[INFO] {result.name}: {s['indifferent_member_hours']} indifferent member-hours "
-              f"(listed in indifferent_hours.csv of the model run)")
+              f"(column 'indifferent' of member_hourly.csv of the model run)")
 
     # Budget balance must hold against the bill the DSO sends, rebuilt from the net demand outside the model.
     budget = DP_BB.summary["manager_budget_from_net_demand"]

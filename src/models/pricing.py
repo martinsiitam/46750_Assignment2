@@ -36,7 +36,7 @@ import numpy as np
 import pandas as pd
 from gurobipy import GRB
 
-from src.models.config import CONFIGS, DT, IR_TOL, DispatchConfig
+from src.models.config import CONFIGS, DT, IR_TOL, OPTIMAL_COST_TOL, PRICE_DIFF_TOL, DispatchConfig
 from src.models.dispatch import CommunityDispatch, DispatchResult, solve
 from src.models.member import MemberModel
 from src.models.member_kkt import MemberKKT
@@ -46,12 +46,21 @@ THREADS = 6           # fixed, so that a solve that stops on the gap gives the s
 TIME_LIMIT_S = 600
 INDIFFERENCE_TOL_KWH = 1e-4   # a member is indifferent in an hour if its best schedules differ by more than this
 # Files a solved variant writes into its folder (see DispatchResult.save and main.py)
-RESULT_FILES = ("summary.csv", "members.csv", "hourly.csv", "indifferent_hours.csv", "imports_vs_cap.png",
-                "prices.png")
+RESULT_FILES = ("summary.csv", "members.csv", "hourly.csv", "member_hourly.csv", "imports_vs_cap.png", "prices.png")
+
+# How a solve ended: the "status" in the summaries, the Q2 tables and the cap-sweep figure
+OPTIMAL = "optimal"                           # solved to the MIP gap
+TIME_LIMIT = "time limit"                     # the best solution found when the time ran out (see its mip_gap)
+INFEASIBLE = "infeasible"                     # proven: the requirements cannot all be met
+NO_SOLUTION_IN_TIME = "no solution in time"   # none found within the time limit; not proven infeasible
 
 
 class ModelNotSolved(RuntimeError):
-    """No solution: the requirements cannot be met, or none was found within the time limit."""
+    """A variant without a solution. Its status says why: INFEASIBLE or NO_SOLUTION_IN_TIME."""
+
+    def __init__(self, variant: str, status: str):
+        super().__init__(f"{variant}: {status}")
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -149,10 +158,10 @@ class DynamicPricing(CommunityDispatch):
     def solve(self) -> DispatchResult:
         self.m.optimize()
         if self.m.SolCount == 0:
-            reasons = {GRB.INFEASIBLE: "the requirements cannot all be met",
-                       GRB.TIME_LIMIT: f"none found within the time limit of {self.time_limit_s:.0f} s"}
-            reason = reasons.get(self.m.Status, f"Gurobi status {self.m.Status}")
-            raise ModelNotSolved(f"{self.pricing.name}: no solution ({reason})")
+            # Gurobi may only say "infeasible or unbounded". The welfare of any variant is at most C's welfare, so
+            # the model cannot be unbounded, and that status also means infeasible.
+            statuses = {GRB.INFEASIBLE: INFEASIBLE, GRB.INF_OR_UNBD: INFEASIBLE, GRB.TIME_LIMIT: NO_SOLUTION_IN_TIME}
+            raise ModelNotSolved(self.pricing.name, statuses.get(self.m.Status, f"Gurobi status {self.m.Status}"))
         if self.m.Status != GRB.OPTIMAL:
             print(f"[WARN] {self.pricing.name}: time limit reached; best solution kept, MIP gap {self.m.MIPGap:.2e}")
         result = self._extract()
@@ -207,7 +216,7 @@ class DynamicPricing(CommunityDispatch):
         result.member_hourly["indifferent"] = [indifferent.get((n, t), "") for n, t in member_hours]
 
         # Requirements of this variant, and how the solve ended
-        s["status"] = "optimal" if self.m.Status == GRB.OPTIMAL else "time limit"
+        s["status"] = OPTIMAL if self.m.Status == GRB.OPTIMAL else TIME_LIMIT
         s["budget_balance"] = self.pricing.budget_balance
         s["individual_rationality"] = str(self.pricing.individual_rationality)
         # Comparison with C at the same contract terms
@@ -215,7 +224,7 @@ class DynamicPricing(CommunityDispatch):
         s["cost_gap_vs_C"] = s["total_cost"] - s["total_cost_C"]       # welfare lost against central dispatch
         s["manager_budget_C"] = self.central.summary["manager_budget"]
         s["max_price_diff_vs_C"] = float(price_gap.max())               # DKK/kWh
-        s["hours_price_differs_from_C"] = int((price_gap > 1e-4).sum())
+        s["hours_price_differs_from_C"] = int((price_gap > PRICE_DIFF_TOL).sum())
         # The manager's budget against the bill the DSO sends, rebuilt outside the model (0 under budget balance)
         s["grid_bill_from_net_demand"] = self._bill_from_net_demand(result)
         s["manager_budget_from_net_demand"] = s["payments"] - s["grid_bill_from_net_demand"]
@@ -258,14 +267,15 @@ def solve_pricing(community, pricing: PricingConfig | str, contract: DispatchCon
     return DynamicPricing(community, config, contract, start, time_limit_s).build().solve()
 
 
-def save_no_solution(folder: Path, variant_name: str, reason: str) -> list[Path]:
+def save_no_solution(folder: Path, variant_name: str, status: str, time_limit_s: float) -> list[Path]:
     """Record that a variant has no solution, so that older output files cannot be mistaken for this run: remove
     the previous results of this variant and write a summary.csv that holds only the model and the outcome."""
     for old_file in RESULT_FILES:
         (folder / old_file).unlink(missing_ok=True)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "summary.csv"
-    pd.Series({"model": variant_name, "status": reason}, name="value").to_csv(path, header=True)
+    outcome = {"model": variant_name, "status": status, "time_limit_s": time_limit_s}
+    pd.Series(outcome, name="value").to_csv(path, header=True)
     return [path]
 
 
@@ -284,7 +294,7 @@ def indifferent_member_hours(community, prices: np.ndarray) -> dict[tuple[str, i
         cost = gp.quicksum(DT * float(prices[t]) * member.net_load[t] for t in member.T) + member.local_cost
         m.setObjective(cost, GRB.MINIMIZE)
         m.optimize()
-        m.addLConstr(cost <= m.ObjVal + 1e-8, name="keep_optimal_cost")
+        m.addLConstr(cost <= m.ObjVal + OPTIMAL_COST_TOL, name="keep_optimal_cost")
         quantities = {"load": member.var["load"]}
         if data.has_pv:
             quantities["pv"] = member.var["pv"]

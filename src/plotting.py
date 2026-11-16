@@ -21,8 +21,9 @@ import numpy as np
 
 from src.compare import ASSET_CLASSES, CompareResult, asset_class
 from src.experiments import SweepResult
-from src.models.config import IR_TOL
-from src.models.dispatch import CAP_TOL_KW, DispatchResult
+from src.models.config import CAP_TOL_KW, IR_TOL
+from src.models.dispatch import DispatchResult
+from src.models.pricing import INFEASIBLE, TIME_LIMIT
 from src.q2_analysis import PricingCapSweep, PricingComparison
 
 # Colours: one fixed colour per model, in the order of the validated categorical palette (Q1 slots 1-3, the dynamic
@@ -281,12 +282,12 @@ def plot_member_benefits(res: PricingComparison) -> plt.Figure:
     m, s = res.members, res.summary
     order = _member_order(m)
     shown = [name for name in PRICING_SHOWN if f"cost_{name}" in m]
-    fig, table_ax, (ax,) = _new_figure(10, [3.8], table_rows=len(shown))
+    fig, table_ax, (ax,) = _new_figure(11, [3.8], table_rows=len(shown))
 
     rows = [[MODEL_NAMES[name], _dkk(s.loc[name, "total_cost"]), f"{int(s.loc[name, 'n_IR_R'])}",
-             _dkk(s.loc[name, "shortfall_vs_R"])] for name in shown]
-    _table(table_ax, ["Model", "Total cost\n(DKK)", "Members not worse off\nthan with no contract",
-                      "Total loss of the\nworse-off members (DKK)"], rows, shown)
+             _dkk(s.loc[name, "shortfall_vs_R"]), f"{int(s.loc[name, 'n_IR_I'])}"] for name in shown]
+    _table(table_ax, ["Model", "Total cost\n(DKK)", "Not worse off than\nno contract", "Loss of worse-off\nmembers (DKK)",
+                      "Not worse off than\nindividual contracts"], rows, shown)
 
     x = np.arange(len(order))
     width = 0.8 / len(shown)
@@ -302,13 +303,19 @@ def plot_member_benefits(res: PricingComparison) -> plt.Figure:
     return fig
 
 
+NO_SOLUTION_Y = -3.5   # height of the "no solution" band below the member counts in the cap-sweep figure
+NO_SOLUTION_OFFSET = {"DP^BB": -0.04, "DP^BB,IR": 0.0, "DP^BB,IR-fee": 0.04}   # side by side, so none is hidden
+
+
 def plot_pricing_cap_sweep(res: PricingCapSweep) -> plt.Figure:
     """Total cost (top) and members not worse off than R (bottom) of C and the pricing steps along the cap factor.
-    The fee step costs the same as DP^BB (fees change no schedule), so it is shown in the bottom panel only; DP^BB,IR
-    is drawn as markers, because it exists only where one uniform price can make everybody IR. A step with no solution
-    at a cap factor is marked with a cross on the bottom panel."""
+    The fee step returns DP^BB's solution wherever it is solved, so it is shown in the bottom panel only; DP^BB,IR
+    is drawn as markers, because it exists only where one uniform price can make everybody IR. How each solve ended
+    is shown as well: a hollow marker is the best solution found when the time limit was reached (its MIP gap is
+    written next to it), and a step without a solution is marked in a band below the member counts, with a cross
+    when it is proven infeasible and a question mark when none was found in time."""
     t = res.table
-    fig, _, (ax_cost, ax_ir) = _new_figure(8, [2.8, 2.2])
+    fig, _, (ax_cost, ax_ir) = _new_figure(8, [2.8, 2.6])
     r = t[t["model"] == "R"].sort_values("cap_factor")
     ax_cost.plot(r["cap_factor"], r["total_cost"], "--", color=MODEL_COLORS["R"], marker="o", ms=4,
                  label=MODEL_NAMES["R"])
@@ -318,19 +325,36 @@ def plot_pricing_cap_sweep(res: PricingCapSweep) -> plt.Figure:
         uniform_ir = name == "DP^BB,IR"
         style = dict(color=color, marker="s" if uniform_ir else "o", ms=7 if uniform_ir else 4,
                      ls="none" if uniform_ir else "-", zorder=3 if uniform_ir else 2)
-        if name != "DP^BB,IR-fee":
-            ax_cost.plot(d["cap_factor"], d["total_cost"], **style)
-        ax_ir.plot(d["cap_factor"], d["n_IR_R"], label=MODEL_NAMES[name], **style)
+        axes = (ax_cost, ax_ir) if name != "DP^BB,IR-fee" else (ax_ir,)
+        for ax in axes:
+            column = "total_cost" if ax is ax_cost else "n_IR_R"
+            ax.plot(d["cap_factor"], d[column], label=MODEL_NAMES[name] if ax is ax_ir else None, **style)
+            stopped = d[d["status"] == TIME_LIMIT]
+            ax.plot(stopped["cap_factor"], stopped[column], ls="none", marker=style["marker"], ms=style["ms"] + 2,
+                    mfc="white", mec=color, mew=1.5, zorder=4)
+            if ax is ax_cost:
+                for _, row in stopped.iterrows():
+                    ax.annotate(f"gap {row['mip_gap']:.0%}", (row["cap_factor"], row["total_cost"]),
+                                xytext=(7, -3), textcoords="offset points", fontsize=8, color=INK_2)
         unsolved = d[d["total_cost"].isna()]
-        ax_ir.plot(unsolved["cap_factor"], np.zeros(len(unsolved)), "x", color=color, ms=8, mew=2)
+        for _, row in unsolved.iterrows():
+            marker = "x" if row["status"] == INFEASIBLE else "$?$"
+            ax_ir.plot(row["cap_factor"] + NO_SOLUTION_OFFSET[name], NO_SOLUTION_Y, ls="none", marker=marker,
+                       color=color, ms=8, mew=2)
+    # Legend entries for the solve outcomes
+    ax_ir.plot([], [], ls="none", marker="o", mfc="white", mec=INK_2, mew=1.5, label="Best solution at the time limit")
+    ax_ir.plot([], [], ls="none", marker="x", color=INK_2, mew=2, label="No solution: proven infeasible")
+    ax_ir.plot([], [], ls="none", marker="$?$", color=INK_2, ms=8, label="No solution found in time")
     for ax in (ax_cost, ax_ir):
         ax.axvline(1.3, color=REFERENCE_GREY, lw=1.0, ls=":", zorder=0)
     ax_cost.set_title("Community: total cost", loc="left", color=INK_2)
     ax_cost.set_ylabel("Total cost (DKK)")
     ax_cost.tick_params(labelbottom=False)
-    ax_ir.set_title("Members not worse off than with no contract (cross: no solution)", loc="left", color=INK_2)
+    ax_ir.set_title("Members not worse off than with no contract", loc="left", color=INK_2)
     ax_ir.set_ylabel("Members")
-    ax_ir.set_ylim(-1, 17)
+    ax_ir.axhline((NO_SOLUTION_Y - 0.5) / 2, color=INK_3, lw=0.8)   # separates the band from the counts
+    ax_ir.set_yticks([NO_SOLUTION_Y, 0, 4, 8, 12, 16], ["no solution", "0", "4", "8", "12", "16"])
+    ax_ir.set_ylim(NO_SOLUTION_Y - 1.5, 17)
     ax_ir.set_xlabel(r"Cap energy factor $f$ (cap = $f$ $\times$ daily import with no contract / 24 h; "
                      "base case 1.3, dotted)")
     fig.suptitle("Dynamic pricing along the cap", x=0.01, ha="left", fontweight="bold")

@@ -15,30 +15,35 @@ A **Gurobi academic licence** is required for every question. The 16-member mode
 licence that ships with `gurobipy`. Activate the [academic licence](https://www.gurobi.com/academia/academic-program-and-licenses/)
 with `grbgetkey <key>`, on the DTU network or VPN.
 
-Check the installation with `python main.py`, which prints the base case.
+Check the installation with `python main.py`, which prints the base case (seconds).
 
 ## Experiments
 
 Run from the repository root. The defaults are the base case: community `base`, day `d1`.
 
-| Report | Command |
-|---|---|
-| §1.1: model R (no contract) | `python main.py --question question1_base` |
-| §1.2: model I (individual contracts) | `python main.py --question question1_individual` |
-| §1.3: model C (community contract) | `python main.py --question question1_community` |
-| §1.3–1.4: R vs I vs C, settlement by consumer type | `python main.py --question question1_compare` |
-| §1.5: sensitivity to discount β | `python main.py --question question1_sweep_discount` |
-| §1.5: sensitivity to cap tightness f | `python main.py --question question1_sweep_cap` |
-| §1.5: sensitivity to penalty α | `python main.py --question question1_sweep_penalty` |
-| Validation of Q1 (C without cap and discount = R) | `python main.py --question validate_q1` |
-| §2: model DP (posted prices, cap only) | `python main.py --question question2_dp` |
-| §2: DP^BB (+ budget balance) | `python main.py --question question2_dp_bb` |
-| §2: DP^BB,IR (+ individual rationality vs R, one uniform price) | `python main.py --question question2_dp_bb_ir` |
-| §2: DP^BB,IR-fee (+ individual rationality, with a fixed daily fee per member) | `python main.py --question question2_dp_bb_ir_fee` |
-| §2: the pricing steps against R, I and C (about 15 min) | `python main.py --question question2_compare` |
-| §2: the pricing steps along the cap factor f (about 1 h) | `python main.py --question question2_sweep_cap` |
-| Validation of Q2 (DP = C, KKT residuals, indifferent hours) | `python main.py --question validate_q2` |
-| Q3 | not implemented yet |
+Run times are approximate, from our runs on a laptop with 6 Gurobi threads. The Q1 models are linear programs that
+solve in under 0.1 s each, so the Q1 commands are dominated by start-up and model building. The Q2 models are MILPs
+with a time limit per solve (600 s, or 300 s in the cap sweep; DECISIONS D20), which bounds their run time.
+`--visuals` adds a few seconds.
+
+| Report | Command | Run time |
+|---|---|---|
+| §1.1: model R (no contract) | `python main.py --question question1_base` | seconds |
+| §1.2: model I (individual contracts) | `python main.py --question question1_individual` | seconds |
+| §1.3: model C (community contract) | `python main.py --question question1_community` | seconds |
+| §1.3–1.4: R vs I vs C, settlement by consumer type | `python main.py --question question1_compare` | seconds |
+| §1.5: sensitivity to discount β | `python main.py --question question1_sweep_discount` | ≈ 5 s |
+| §1.5: sensitivity to cap tightness f | `python main.py --question question1_sweep_cap` | ≈ 10 s |
+| §1.5: sensitivity to penalty α | `python main.py --question question1_sweep_penalty` | ≈ 5 s |
+| Validation of Q1 (C without cap and discount = R) | `python main.py --question validate_q1` | seconds |
+| §2: model DP (posted prices, cap only) | `python main.py --question question2_dp` | seconds |
+| §2: DP^BB (+ budget balance) | `python main.py --question question2_dp_bb` | ≈ 1.2 min |
+| §2: DP^BB,IR (+ individual rationality vs R, one uniform price) | `python main.py --question question2_dp_bb_ir` | ≈ 12 min (DP^BB first, then up to the 600 s limit) |
+| §2: DP^BB,IR-fee (+ individual rationality, with a fixed daily fee per member) | `python main.py --question question2_dp_bb_ir_fee` | ≈ 1.5 min (DP^BB first) |
+| §2: the pricing steps against R, I and C | `python main.py --question question2_compare` | ≈ 15 min |
+| §2: the pricing steps along the cap factor f | `python main.py --question question2_sweep_cap` | ≈ 25 min (four solves stop at the 300 s limit) |
+| Validation of Q2 (DP = C, KKT residuals, indifferent hours) | `python main.py --question validate_q2` | ≈ 6 min |
+| Q3 | not implemented yet | – |
 
 Options:
 - `--visuals` also saves the figures (PNG).
@@ -54,17 +59,15 @@ created on the first run. For a community other than the base one, the day folde
 
 | Folder | Content |
 |---|---|
-| `Q1/R/`, `Q1/I/`, `Q1/C/` | `summary.csv`, `members.csv`, `hourly.csv`; with `--visuals` `imports_vs_cap.png` (C also `prices.png`) |
+| `Q1/R/`, `Q1/I/`, `Q1/C/` | `summary.csv` (with the load deviation per slope class, `load_deviation_kWh_slope_<slope>`), `members.csv`, `hourly.csv`, `member_hourly.csv` (every member's dispatch in every hour); with `--visuals` `imports_vs_cap.png` (C also `prices.png`) |
 | `Q1/compare/` | `summary.csv` (Table 5 and the settlement totals), `members.csv`; with `--visuals` `member_costs.png` |
-| `Q1/sweeps/` | `<sweep>.csv`, `<sweep>_breakeven.csv`; with `--visuals` `discount.png`, `cap.png` (the penalty sweep is a check, table only) |
-| `Q2/DP/`, `Q2/DP_BB/`, `Q2/DP_BB_IR/`, `Q2/DP_BB_IR_fee/` | `summary.csv`, `members.csv`, `hourly.csv`, `indifferent_hours.csv`; with `--visuals` `imports_vs_cap.png` and `prices.png` (posted price and the manager's hourly earnings, with C in grey for comparison). The fee variant's `members.csv` also has each member's `fee` and `cost_after_fee`. A variant without a solution leaves only a `summary.csv` that states why (infeasible, or nothing found within the time limit) |
+| `Q1/sweeps/` | `<sweep>.csv` (one row per value and model, with the load deviation per slope class), `<sweep>_breakeven.csv`; with `--visuals` `discount.png`, `cap.png` (the penalty sweep is a check, table only) |
+| `Q2/DP/`, `Q2/DP_BB/`, `Q2/DP_BB_IR/`, `Q2/DP_BB_IR_fee/` | `summary.csv`, `members.csv`, `hourly.csv`, `member_hourly.csv` (its column `indifferent` marks the indifferent member-hours); with `--visuals` `imports_vs_cap.png` and `prices.png` (posted price and the manager's hourly earnings, with C in grey for comparison). The fee variant's `members.csv` also has each member's `fee` and `cost_after_fee`. A variant without a solution leaves only a `summary.csv` with its status: `infeasible` (proven) or `no solution in time` (not proven infeasible) |
 | `Q2/compare/` | `summary.csv` (one row per model: cost, cost of each step, value recovered, budget, members not worse off than R and I, their total shortfall and who they are, solve status; for the fee step, after the fees), `members.csv`; with `--visuals` `member_benefits.png` |
-| `Q2/sweeps/` | `cap.csv` (one row per cap factor and model, with the solve status); with `--visuals` `cap.png` |
+| `Q2/sweeps/` | `cap.csv` (one row per cap factor and model, with the solve status, MIP gap and KKT residuals); with `--visuals` `cap.png` |
 
 For C and the DP variants, `hourly.csv` also holds the manager's earnings in every hour (`payments`, `grid_bill`,
-`manager_earnings` = payments - grid bill), which add up to the daily `manager_budget` in `summary.csv`, and
-`price_position`: whether the members' price is at the import price, at the export price, above the import price
-(in C exactly when the cap binds) or between the two.
+`manager_earnings` = payments - grid bill), which add up to the daily `manager_budget` in `summary.csv`.
 
 Nothing is written until a command is run; `results/` is not part of the repository.
 

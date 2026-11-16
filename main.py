@@ -12,19 +12,19 @@
     python main.py --question question2_dp_bb_ir         DP^BB,IR (+ individual rationality, one uniform price)
     python main.py --question question2_dp_bb_ir_fee     DP^BB,IR-fee (+ individual rationality, fixed fee per member)
     python main.py --question question2_compare          the pricing steps against R, I and C (about 15 min)
-    python main.py --question question2_sweep_cap        the pricing steps along the cap factor (about 1 h)
+    python main.py --question question2_sweep_cap        the pricing steps along the cap factor (about 25 min)
     python main.py --question validate_q2                DP reproduces C; KKT residuals; indifferent member-hours
 
 Options: --visuals saves the figures (and shows them in an interactive terminal; --no-show never shows them),
 --day d1..d7 picks another day, --members prints every member's data, --demo runs the scenario demo (Question 3).
 
 Results are written to results/<question>/<model or experiment>/<day>/, for example results/Q1/C/d1/:
-    Q1/R/, Q1/I/, Q1/C/            summary.csv, members.csv, hourly.csv; with --visuals imports_vs_cap.png
-                                   (and prices.png for C)
+    Q1/R/, Q1/I/, Q1/C/            summary.csv, members.csv, hourly.csv, member_hourly.csv; with --visuals
+                                   imports_vs_cap.png (and prices.png for C)
     Q1/compare/                    summary.csv, members.csv; with --visuals member_costs.png
     Q1/sweeps/                     <sweep>.csv, <sweep>_breakeven.csv; with --visuals discount.png and cap.png
-    Q2/DP/, Q2/DP_BB/, ...         summary.csv, members.csv, hourly.csv, indifferent_hours.csv; with --visuals
-                                   imports_vs_cap.png and prices.png (C drawn in grey for comparison)
+    Q2/DP/, Q2/DP_BB/, ...         summary.csv, members.csv, hourly.csv, member_hourly.csv (with the indifferent
+                                   member-hours); with --visuals imports_vs_cap.png and prices.png (C in grey)
     Q2/compare/                    summary.csv, members.csv; with --visuals member_benefits.png
     Q2/sweeps/                     cap.csv; with --visuals cap.png
 The day folder is d1 ... d7; for a community other than the base one it is <community>_<day>.
@@ -41,7 +41,7 @@ from src.compare import print_compare, run_compare
 from src.data_loader import list_communities, load_community
 from src.experiments import SWEEPS, run_sweep
 from src.models.dispatch import solve
-from src.models.pricing import PRICING_CONFIGS, ModelNotSolved, save_no_solution, solve_pricing
+from src.models.pricing import PRICING_CONFIGS, TIME_LIMIT_S, ModelNotSolved, save_no_solution, solve_pricing
 from src.plotting import (plot_imports_vs_cap, plot_member_benefits, plot_member_costs, plot_prices,
                           plot_pricing_cap_sweep, plot_sweep, save_figures)
 from src.q2_analysis import (print_pricing_cap_sweep, print_pricing_comparison, run_pricing_cap_sweep,
@@ -109,8 +109,8 @@ def run_q2_model(community, variant: str, opt: Options) -> int:
     try:
         result = solve_pricing(community, variant)
     except ModelNotSolved as err:   # whether a requirement can be met is itself a result, so it is saved too
-        print(f"\n{err}")
-        report_saved(save_no_solution(folder, PRICING_CONFIGS[variant].name, str(err).split(": ", 1)[1]), folder)
+        print(f"\nNo solution: {err}")
+        report_saved(save_no_solution(folder, PRICING_CONFIGS[variant].name, err.status, TIME_LIMIT_S), folder)
         return 0
     print_result(result)
     paths = result.save(folder)

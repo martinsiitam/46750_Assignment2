@@ -10,7 +10,8 @@ at the same terms.
                 n_IR_R / n_IR_I = members not worse off than under R / I; manager_budget of C
     DSO         energy_above_cap, hours_above_cap, max_exceedance, peak_import; exceedance_removed and
                 peak_reduction_pct against R; dso_revenue = tariffs + penalties collected
-    Flexibility load_deviation_kWh = total |load - reference load|
+    Flexibility load_deviation_kWh = total |load - reference load|; load_deviation_kWh_slope_<slope> = the same for
+                one slope class (e.g. _slope_0.25), which shows which classes shift, and in which order
 
 Break-evens are read from the grid: the zero crossing of value_vs_R is interpolated linearly between the two grid
 points around it, and the change in "meets the cap" is given as the bracket of grid points around it.
