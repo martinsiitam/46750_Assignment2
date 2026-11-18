@@ -20,9 +20,9 @@ Options: --visuals saves the figures (and shows them in an interactive terminal;
 
 Results are written to results/<question>/<model or experiment>/<day>/, for example results/Q1/C/d1/:
     Q1/R/, Q1/I/, Q1/C/            summary.csv, members.csv, hourly.csv, member_hourly.csv; with --visuals
-                                   imports_vs_cap.png (and prices.png for C)
+                                   imports_vs_cap.png and members.png (and prices.png for C)
     Q1/compare/                    summary.csv, members.csv; with --visuals member_costs.png
-    Q1/sweeps/                     <sweep>.csv, <sweep>_breakeven.csv; with --visuals discount.png and cap.png
+    Q1/sweeps/                     <sweep>.csv, <sweep>_breakeven.csv; with --visuals <sweep>.png
     Q2/DP/, Q2/DP_BB/, ...         summary.csv, members.csv, hourly.csv, member_hourly.csv (with the indifferent
                                    member-hours); with --visuals imports_vs_cap.png and prices.png (C in grey)
     Q2/compare/                    summary.csv, members.csv; with --visuals member_benefits.png
@@ -42,7 +42,7 @@ from src.data_loader import list_communities, load_community
 from src.experiments import SWEEPS, run_sweep
 from src.models.dispatch import solve
 from src.models.pricing import PRICING_CONFIGS, TIME_LIMIT_S, ModelNotSolved, save_no_solution, solve_pricing
-from src.plotting import (plot_imports_vs_cap, plot_member_benefits, plot_member_costs, plot_prices,
+from src.plotting import (plot_imports_vs_cap, plot_member_benefits, plot_member_costs, plot_members, plot_prices,
                           plot_pricing_cap_sweep, plot_sweep, save_figures)
 from src.q2_analysis import (print_pricing_cap_sweep, print_pricing_comparison, run_pricing_cap_sweep,
                              run_pricing_comparison)
@@ -74,7 +74,8 @@ def run_q1_model(community, model: str, opt: Options) -> int:
     paths = result.save(folder)
     if opt.visuals:
         reference = solve(community, "R") if model != "R" else None   # R's import is drawn in grey for comparison
-        figures = {folder / "imports_vs_cap.png": plot_imports_vs_cap(result, reference)}
+        figures = {folder / "imports_vs_cap.png": plot_imports_vs_cap(result, reference),
+                   folder / "members.png": plot_members(result)}
         if "internal_price" in result.hourly:
             figures[folder / "prices.png"] = plot_prices(result)
         paths += save_figures(figures, opt.show)
@@ -98,7 +99,7 @@ def run_q1_sweep(community, sweep: str, opt: Options) -> int:
     print_sweep(res)
     folder = opt.folder("Q1", "sweeps")
     paths = res.save(folder)
-    if opt.visuals and res.spec.panels:   # the penalty sweep is a check and has no figure
+    if opt.visuals:
         paths += save_figures({folder / f"{sweep}.png": plot_sweep(res)}, opt.show)
     report_saved(paths, folder)
     return 0

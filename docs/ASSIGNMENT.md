@@ -66,7 +66,7 @@ separate "worth signing together / alone / not at all"; why community gain ≠ e
 The manager posts one internal price x_t per hour, the same for all members. Members self-schedule
 (Assignment 1 style) against x_t. The manager pays the DSO (day-ahead price, discounted tariffs,
 penalty) at the connection point and knows the members' preferences perfectly. Inspired by Crowley,
-Kazempour & Mitridati (2025), Applied Energy 382, 125154; the mechanism must be adapted.
+Kazempour & Mitridati (2025), Applied Energy 382, 125154; the mechanism "should be adapted".
 
 **Investigate:** How much of C's value and flexibility can uniform hourly prices recover, and which
 member property explains this? Can the same prices also redistribute the benefit so that every member prefers

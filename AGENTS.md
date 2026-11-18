@@ -28,6 +28,7 @@ experiment**.
 | [docs/RESULTS.md](docs/RESULTS.md) | Registry: every number/figure in the report ↔ command that produces it | Before and after running experiments |
 | [docs/REVIEW.md](docs/REVIEW.md) | **Open** review findings only (rules in §5) | Before fixing review findings, and after a review |
 | [docs/NOTATION.md](docs/NOTATION.md) | Symbols used in the report ↔ names in the code | When writing LaTeX or naming variables |
+| [docs/Question1.md](docs/Question1.md), [docs/Question2.md](docs/Question2.md) | Model documentation per question: formulation with plain-language explanations of each concept, metrics, results placeholder | Before changing a model; update it with every formulation change, and keep the plain-language style |
 | `assignment2_46750.pdf` | Full official assignment text | When ASSIGNMENT.md is not detailed enough |
 | `README_initial.md` | Starter-package README (data formats, loader API, scenario generator) | When touching data loading or scenarios |
 
@@ -86,7 +87,9 @@ results/<question>/<model>/<day>/   Generated outputs (git-ignored), e.g. result
     (`results/<question>/<model>/<day>/`).
     Scripts must not block: `plt.show()` only in an interactive terminal (see `main.py`).
 12. **No report drafts in the repository.** Never create report text files here: no `report/` folder, no `.tex`
-    files, no draft `.md` sections. Report text goes in your chat reply only (see §6).
+    files, no draft `.md` sections. Report text goes in your chat reply only (see §6). Exception, at the user's request
+    (2026-11-16): the model documentation `docs/QuestionN.md` (formulation, description, results placeholder) is kept
+    in the repository and must match the code.
 13. **Simplicity first.** Build what the assignment asks for, and nothing more: no extra checks, switches,
     tie-breaks or diagnostics unless the assignment requires them or the user asks. Prefer the simplest code that
     a third-party reviewer can follow, and delete code that is no longer used.
@@ -105,6 +108,15 @@ results/<question>/<model>/<day>/   Generated outputs (git-ignored), e.g. result
 17. **Only what the graders need.** The repository holds the code, the given data, the READMEs and `docs/`. No
     review tools, logs, scratch scripts, diagnostics or installed packages go into the repository or `results/`;
     keep such files in a scratch folder outside the repository and delete them when done.
+18. **Clear context when switching tasks.** When the user clearly switches to a different task, use `/clear`
+    before starting the new task to reduce unrelated context and token usage. Follow-ups, corrections and remaining
+    steps of the current task do not count as a task switch. Invoke `/clear` yourself only if the client provides an
+    explicitly supported action for it; never run it as a shell command or claim to have cleared context without doing so.
+    If the user must run it, your first response must notify them: "Please run `/clear`, then resend your new task:
+    <brief task description>." End the turn and wait. Before that notification, do not call tools, read files, edit
+    files, plan or begin work on the new task. Resume only after the context has been cleared and the task resent,
+    unless the user explicitly instructs you to continue without clearing. This rule takes precedence over the
+    session-start reads in §5.
 
 ## 5. Workflow: plan → execute → document
 

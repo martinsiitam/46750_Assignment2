@@ -3,7 +3,7 @@
 Canonical notation for the implemented Q1 models, settlement and contract sweeps. Add every symbol used
 in the report to its nomenclature as well. Numerical results and thresholds belong in RESULTS.md.
 
-_Last updated: 2026-11-04_
+_Last updated: 2026-11-18_
 
 ## Conventions and indices
 
@@ -112,6 +112,8 @@ Use M ∈ {R,I,C} as the model superscript. Cost and benefit notation below make
 | Symbol | Definition / meaning | Code |
 |---|---|---|
 | C^loc_n | Δt Σ_t (c_{L,n} z_{n,t} + c_PV g_{n,t}) | `member.local_cost`; `result.members["local_cost"]` |
+| x_n, 𝒳_n | Member n's schedule (ℓ, z, g, p^ch, p^dis, s) and the set of schedules meeting its household constraints | `MemberModel.build()` |
+| W^M | Community surplus −Σ_n C^loc_n − G^M = −C^M, the objective every Q1 model maximises (the members' utility is −C^loc_n) | `result.model.ObjVal` |
 | G^M | External grid bill (energy + tariffs + penalties) | `result.summary["grid_bill"]` |
 | C^M | Total economic cost Σ_n C^loc_n + G^M | `result.summary["total_cost"]` (negative primary surplus optimum) |
 | C^R_n, C^I_n | Member local cost plus its own grid bill | R/I `result.members["total_cost"]` |
@@ -152,6 +154,7 @@ at each sweep point. These are comparison metrics even for R, which has no contr
 | Peak reduction | 100(P^peak,R−P^peak,M)/P^peak,R | % | Sweep `peak_reduction_pct` |
 | DSO revenue | Tariffs + penalties, excluding day-ahead energy | DKK | Sweep `dso_revenue` |
 | Load deviation | Δt Σ_n,t abs(ℓ_{n,t}−ℓ^ref_{n,t}) | kWh | `load_deviation_kWh` |
+| Load deviation of a slope class | The same sum over the members with slope c_L only | kWh | `load_deviation_kWh_slope_<c_L>`, e.g. `_slope_0.25` |
 
 For I, penalised member excess can be positive while aggregate exceedance is zero: spare capacity at another
 member cannot offset an individual contract violation.
@@ -180,17 +183,20 @@ MILP, created in `MemberKKT` with the names below (prefixed by the member id). T
 | γ̄_{n,t}, γ̲_{n,t} | Duals of PV ≤ available PV and PV ≥ 0 | DKK/kWh | `dual_pv_max[t]`, `dual_pv_min[t]` |
 | ρ̄^ch, ρ̲^ch, ρ̄^dis, ρ̲^dis | Duals of the battery power limits | DKK/kW | `dual_charge_max/min[t]`, `dual_discharge_max/min[t]` |
 | ψ̄_{n,t}, ψ̲_{n,t} | Duals of the state-of-charge limits (t = 0…24) | DKK/kWh | `dual_soc_max[t]`, `dual_soc_min[t]` |
-| φ_{n,t}, φ^init_n, φ^end_n | Free duals of the battery energy balance, the initial and the end-of-day state of charge | DKK/kWh | `dual_storage[t]`, `dual_soc_initial`, `dual_soc_final` |
+| φ_{n,t}, φ^init_n, φ^end_n | Free duals of the battery energy balance, the initial and the end-of-day state of charge; −φ_{n,t} is the value of one more kWh stored at the end of hour t (interior charging: x_t = −η^ch φ_{n,t}) | DKK/kWh | `dual_storage[t]`, `dual_soc_initial`, `dual_soc_final` |
 | D_n | Dual objective of member n's LP (linear in the duals) | DKK | `MemberKKT.dual_objective` |
 | π_n | Payment Δt Σ_t x_t q_{n,t} = D_n − C^loc_n (strong duality, D16) | DKK | `members["internal_payment"]`; linear form `MemberKKT.payment` |
-| C^R_n | IR benchmark: the member's cost under R | DKK | `members["cost_R"]` |
-| s_n | IR shortfall of member n: max(0, cost − C^R_n), before any fee; s_n > 0 marks a blocking member | DKK | `members["ir_shortfall"]`; summary `ir_shortfall_total`, `blocking_members` |
-| F_n | Fixed daily fee of member n in DP^BB,IR-fee (> 0 pays extra, < 0 rebate): F_n = −s_n + (Σ_m s_m) × g_n / Σ_m g_m, with g_n = max(0, C^R_n − cost) the member's gain | DKK | `members["fee"]`, `members["cost_after_fee"]`; summary `fees_transferred` = Σ_n s_n |
-| u_t | Unused cap at the connection point in hour t (DP^BB variants): cap minus the below-cap import; SOS1 with the excess, and import SOS1 with export (D21) | kW | `community_unused_cap[t]` (pricing model only) |
+| C^R_n | IR benchmark: the member's cost under R, the community's outside option (D18) | DKK | `members["cost_R"]` |
+| C^fin_n | Member n's final cost: C^loc_n + π_n, plus F_n in the fee step (own cost under R and I) | DKK | `q2_analysis._model_row` (`final_cost`) |
+| s^IR_n | IR shortfall of member n before any fee: max(0, C^loc_n + π_n − C^R_n), up to 1e-6 DKK counted as zero; s^IR_n > 0 marks a blocking member of the variant itself | DKK | `members["ir_shortfall"]`; the variant's summary `ir_shortfall_total`, `blocking_members` and `n_IR_R` (before fees; `n_IR_R_after_fee` after). The Q2 comparison (`q2_analysis`: `n_IR_R`, `n_IR_I`, `shortfall_vs_R`, `blocking_members`) uses C^fin_n instead |
+| F_n | Fixed daily fee of member n in DP^BB,IR-fee (> 0 pays extra, < 0 rebate), set after the solve (the MILP holds only Σ_n (C^loc_n + π_n) ≤ Σ_n C^R_n): F_n = −s^IR_n + (Σ_m s^IR_m) × g^IR_n / Σ_m g^IR_m, with g^IR_n = max(0, C^R_n − C^loc_n − π_n) the member's gain; F_n = 0 for all n when Σ_m g^IR_m = 0 (then every s^IR_n = 0) | DKK | `members["fee"]`, `members["cost_after_fee"]`; summary `fees_transferred` = Σ_n s^IR_n |
+| W_t | Unused cap at the connection point in hour t (DP^BB variants): cap minus the below-cap import U_t; SOS1 with the excess, and import SOS1 with export (D21) | kW | `community_unused_cap[t]` (pricing model only) |
 | G^net | Grid bill rebuilt from the net demand (import = positive part, export = negative part, excess = import above the cap); budget against it = payments − G^net | DKK | summary `grid_bill_from_net_demand`, `manager_budget_from_net_demand` |
 
-DP's budget B = Σ_n π_n − G (summary `manager_budget`). BB means B = 0. Without BB, B is no longer C's rent identity,
-because x is not a dual. The DP summary also carries `cost_gap_vs_C` (C^DP − C^C at the same terms),
+DP's budget B = Σ_n π_n − G (summary `manager_budget`). BB means B = 0. Without BB, B depends on which optimal prices
+are returned, because the payments are not in DP's objective. At C's supporting prices x = λ^C it equals C's
+congestion rent Δt Σ_t P̄^DSO_t μ_t; the saved DP solution uses these prices because its search starts from C (D20).
+The DP summary also carries `cost_gap_vs_C` (C^DP − C^C at the same terms),
 `max_price_diff_vs_C`, `n_IR_R`, the KKT residuals (`max_complementarity_residual`, `max_strong_duality_residual`),
 `mip_gap` and `n_sos` (number of complementarity pairs).
 

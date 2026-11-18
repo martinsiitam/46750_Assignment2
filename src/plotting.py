@@ -1,9 +1,10 @@
 """Figures for the report (saved when a command is run with --visuals).
 
     imports_vs_cap   import and export at the DSO meter against the cap, for one model (R, I or C)
-    prices           C's internal price against the day-ahead price, and the value of the cap in every hour
+    members          every member's daily cost, import and load deviation, for one model (R, I or C)
+    prices          C's internal price against the day-ahead price, and the value of the cap in every hour
     member_costs     every member's daily cost under R, I and C
-    sweep            total cost (and, for the cap, the DSO metrics) of R, I and C along a contract term
+    sweep            total cost (and, for the cap and the penalty, the DSO metrics) of R, I and C along a contract term
     member_benefits  every member's benefit against R under C and the dynamic-pricing steps (Question 2)
     pricing_sweep    total cost and members not worse off than R, for C and the pricing steps along the cap
 
@@ -140,16 +141,24 @@ def _member_order(members) -> list[str]:
 # ---------------------------------------------------------------------------------------------------- one model
 def plot_imports_vs_cap(result: DispatchResult, reference: DispatchResult | None = None) -> plt.Figure:
     """Import and export at the DSO meter in every hour, against the cap. A reference model is drawn in grey:
-    R for I and C, and C for the dynamic-pricing variants."""
+    R for I and C, and C for the dynamic-pricing variants. The table also splits the costs of the day:
+        members' costs   every member's local cost plus what it pays (its own grid bill, or the manager)
+        manager keeps    the manager's budget: the members' payments minus the grid bill ("-" without a manager)
+        community cost   the members' local costs plus the grid bill (the total economic cost the models minimise)
+    so the members' costs are the community cost plus what the manager keeps."""
     h, s, color = result.hourly, result.summary, MODEL_COLORS[result.name]
     imports, exports, cap = h["import"].to_numpy(), h["export"].to_numpy(), h["cap"].to_numpy()
     shown = [result] + ([reference] if reference is not None else [])
-    fig, table_ax, (ax,) = _new_figure(9, [3.6], table_rows=len(shown))
+    fig, table_ax, (ax,) = _new_figure(12, [3.6], table_rows=len(shown))
 
     rows = [[MODEL_NAMES[r.name], f"{r.summary['daily_import']:.1f}", f"{r.summary['peak_import']:.2f}",
-             f"{r.summary['hours_above_cap']}", f"{r.summary['energy_above_cap']:.1f}"] for r in shown]
+             f"{r.summary['hours_above_cap']}", f"{r.summary['energy_above_cap']:.1f}",
+             _dkk(r.members["total_cost"].sum()),
+             _dkk(r.summary["manager_budget"]) if "manager_budget" in r.summary else "-",
+             _dkk(r.summary["total_cost"])] for r in shown]
     _table(table_ax, ["Model", "Daily import\n(kWh)", "Peak import\n(kW)", "Hours above\nthe cap",
-                      "Energy above\nthe cap (kWh)"], rows, [r.name for r in shown])
+                      "Energy above\nthe cap (kWh)", "Members'\ncosts (DKK)", "Manager\nkeeps (DKK)",
+                      "Community\ncost (DKK)"], rows, [r.name for r in shown])
 
     above = imports - cap > CAP_TOL_KW
     if above.any():
@@ -169,6 +178,55 @@ def plot_imports_vs_cap(result: DispatchResult, reference: DispatchResult | None
     fig.suptitle(f"{MODEL_NAMES[result.name]} · import at the DSO meter", x=0.01, ha="left", fontweight="bold")
     fig.legend(loc="outside lower center", ncol=2)
     return fig
+
+
+OWN_CAP_ROWS = (   # (column of the member table, row label, number format), shown under individual contracts
+    ("cap_kW", "Own cap (kW)", "{:.2f}"),
+    ("hours_above_cap", "Hours above own cap", "{:.0f}"),
+    ("energy_above_cap", "Import above own cap (kWh)", "{:.2f}"),
+)
+
+
+def plot_members(result: DispatchResult) -> plt.Figure:
+    """Every member's daily cost, daily import and load deviation under one model (R, I or C). Under C the members
+    sit behind the shared meter: the cost is the settled cost (local cost plus payment to the manager), and the flow
+    is the member's positive net demand, which it takes from the community and not from the DSO. Under I, rows of
+    numbers below the bars give each member's own cap, the hours in which its import is above it, and that energy."""
+    m, color = result.members, MODEL_COLORS[result.name]
+    order = _member_order(m)
+    behind_shared_meter = result.config.metering == "shared"
+    flow = "positive net demand" if behind_shared_meter else "import"
+    flow_label = "Positive net\ndemand (kWh)" if behind_shared_meter else "Daily import\n(kWh)"
+    has_own_cap = "cap_kW" in m
+    fig, _, panels = _new_figure(10, [1.8, 1.8, 1.8] + ([0.9] if has_own_cap else []))
+
+    bar_panels = (("total_cost", "Daily cost\n(DKK)"), ("import", flow_label),
+                  ("load_deviation_kWh", "Load deviation\n(kWh)"))
+    for ax, (column, ylabel) in zip(panels, bar_panels):
+        ax.bar(np.arange(len(order)), m.loc[order, column], width=0.7, color=color, edgecolor="white", linewidth=1)
+        ax.axhline(0, color=INK_3, lw=0.8)
+        ax.set_ylabel(ylabel)
+        _member_axis(ax, m, order, slope_labels=ax is panels[0])
+    if has_own_cap:
+        _member_numbers(panels[-1], m, order)
+        _member_axis(panels[-1], m, order, slope_labels=False)
+    for ax in panels[:-1]:
+        ax.tick_params(labelbottom=False)
+    fig.suptitle(f"{MODEL_NAMES[result.name]} · cost, {flow} and load deviation of every member", x=0.01, ha="left",
+                 fontweight="bold")
+    return fig
+
+
+def _member_numbers(ax, members, order: list[str]) -> None:
+    """A small table inside the figure: one row per quantity in OWN_CAP_ROWS, one number above every member."""
+    for row, (column, _, number_format) in enumerate(OWN_CAP_ROWS):
+        for position, value in enumerate(members.loc[order, column]):
+            ax.text(position, row, number_format.format(value), ha="center", va="center", fontsize=8)
+    ax.set_yticks(range(len(OWN_CAP_ROWS)), [label for _, label, _ in OWN_CAP_ROWS])
+    ax.set_ylim(len(OWN_CAP_ROWS) - 0.5, -0.5)   # the first row on top
+    ax.grid(visible=False)
+    ax.spines[["left", "bottom"]].set_visible(False)
+    ax.tick_params(left=False, bottom=False)
 
 
 def plot_prices(result: DispatchResult, reference: DispatchResult | None = None) -> plt.Figure:
@@ -249,6 +307,7 @@ def plot_member_costs(res: CompareResult) -> plt.Figure:
     for k, (name, column) in enumerate((("R", "cost_R"), ("I", "cost_I"), ("C", "settled_C"))):
         ax.bar(x + (k - 1) * width, m.loc[order, column], width=width, color=MODEL_COLORS[name],
                edgecolor="white", linewidth=1, label=MODEL_NAMES[name])
+    ax.axhline(0, color=INK_3, lw=0.8)
     _member_axis(ax, m, order)
     ax.set_ylabel("Daily cost (DKK)")
     fig.suptitle("Daily cost of every member", x=0.01, ha="left", fontweight="bold")
@@ -256,17 +315,17 @@ def plot_member_costs(res: CompareResult) -> plt.Figure:
     return fig
 
 
-def _member_axis(ax, members, order: list[str]) -> None:
-    """Member names on the x-axis, a thin line between the four slope classes and the slope written above each."""
+def _member_axis(ax, members, order: list[str], slope_labels: bool = True) -> None:
+    """Member names on the x-axis, a thin line between the four slope classes and the slope written above each
+    (only above the top panel when several panels share the x-axis)."""
     slopes = members.loc[order, "slope"].to_numpy()
     for i in range(1, len(order)):
         if slopes[i] != slopes[i - 1]:
             ax.axvline(i - 0.5, color=INK_3, lw=0.8)
-    for slope in np.unique(slopes):
+    for slope in np.unique(slopes) if slope_labels else []:
         centre = np.mean(np.flatnonzero(slopes == slope))
         ax.text(centre, 1.0, f"disutility slope {slope:g} DKK/kWh", ha="center", va="bottom",
                 transform=ax.get_xaxis_transform(), color=INK_2, fontsize=8)
-    ax.axhline(0, color=INK_3, lw=0.8)
     ax.set_xticks(np.arange(len(order)), order, rotation=45, ha="right")
     ax.set_xlim(-0.6, len(order) - 0.4)
     ax.grid(axis="x", visible=False)
@@ -296,6 +355,7 @@ def plot_member_benefits(res: PricingComparison) -> plt.Figure:
         benefit = (m["cost_R"] - cost).loc[order]
         ax.bar(x + (k - (len(shown) - 1) / 2) * width, benefit, width=width, color=MODEL_COLORS[name],
                edgecolor="white", linewidth=1, label=MODEL_NAMES[name])
+    ax.axhline(0, color=INK_3, lw=0.8)
     _member_axis(ax, m, order)
     ax.set_ylabel("Benefit against no contract (DKK/day)")
     fig.suptitle("Benefit of every member against no contract", x=0.01, ha="left", fontweight="bold")
@@ -368,6 +428,7 @@ SWEEP_PANELS = {
     "energy_above_cap": ("Energy (kWh)", "DSO: energy imported above the cap"),
     "peak_import": ("Power (kW)", "DSO: peak import"),
 }
+LOG_X_TICKS = (0.25, 0.5, 1, 2, 5, 10, 20)   # the labelled x-ticks of a sweep drawn on a log axis (the penalty)
 
 
 def plot_sweep(res: SweepResult) -> plt.Figure:
@@ -386,8 +447,10 @@ def plot_sweep(res: SweepResult) -> plt.Figure:
         ax.axvline(spec.base_value, color=REFERENCE_GREY, lw=1.0, ls=":", zorder=0, label="Base case")
         ax.set_title(title, loc="left", color=INK_2)
         ax.set_ylabel(ylabel)
-    if spec.log_x:
+    if spec.log_x:   # plain numbers on the ticks instead of powers of ten
         axes[-1].set_xscale("log")
+        axes[-1].set_xticks(LOG_X_TICKS, [f"{tick:g}" for tick in LOG_X_TICKS])
+        axes[-1].minorticks_off()
     axes[-1].set_xlabel(spec.label)
     for ax in axes[:-1]:
         ax.tick_params(labelbottom=False)

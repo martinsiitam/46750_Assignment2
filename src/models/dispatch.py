@@ -44,7 +44,8 @@ class DispatchResult:
 
     def save(self, folder: Path | str) -> list[Path]:
         """Write summary.csv, members.csv, hourly.csv and member_hourly.csv (the dispatch of every member in every
-        hour; for dynamic pricing also the column "indifferent")."""
+        hour; for dynamic pricing also the column "indifferent"). With individual contracts, members.csv and
+        member_hourly.csv also hold each member's own cap and its import above it."""
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         paths = [folder / "summary.csv", folder / "members.csv", folder / "hourly.csv", folder / "member_hourly.csv"]
@@ -115,7 +116,7 @@ class CommunityDispatch:
                 self.member_meters[n] = meter = _Meter(m, n, T, cap_n)
                 m.addConstrs((meter.imp[t] - meter.exp[t] == member.net_load[t] for t in T), name=f"{n}_balance")
 
-        if cfg.metering == "shared":   # the connection point; the dual of this balance is C's internal price
+        if cfg.metering == "shared":   # the connection point. The dual of this balance is C's internal price
             self.shared = _Meter(m, "community", T, self.cap_profile if cfg.cap == "community" else None)
             self.con["balance"] = m.addConstrs(
                 (DT * (gp.quicksum(mem.net_load[t] for mem in self.members.values())
@@ -184,6 +185,7 @@ class CommunityDispatch:
                 "import": DT * hours["import"].sum(),              # energy taken from the grid, kWh
                 "export": DT * hours["export"].sum(),              # energy fed into the grid, kWh
                 "net_energy": DT * hours["net_load"].sum(),        # import minus export, kWh
+                "load_deviation_kWh": DT * (hours["load"] - hours["reference"]).abs().sum(),   # load moved, kWh
                 "discomfort_cost": DT * data.linear_disutility * hours["deviation"].sum(),   # DKK
                 "pv_cost": DT * data.pv_marginal_cost * hours["pv"].sum(),                   # DKK
                 "local_cost": member.local_cost.getValue(),        # discomfort cost + PV cost, DKK
@@ -196,6 +198,11 @@ class CommunityDispatch:
                 # Behind the shared meter: the member pays the internal price on its net load.
                 row["internal_payment"] = float(DT * (prices * hours["net_load"]).sum())
                 row["total_cost"] = row["local_cost"] + row["internal_payment"]
+            if "cap" in hours:
+                # Individual contract: the member's import against its own cap.
+                row["cap_kW"] = hours["cap"].max()                                      # constant over the day
+                row["hours_above_cap"] = int((hours["above_cap"] > CAP_TOL_KW).sum())
+                row["energy_above_cap"] = DT * hours["above_cap"].sum()                 # kWh
             rows.append(row)
         return pd.DataFrame(rows).set_index("member"), pd.concat(hourly_tables, ignore_index=True)
 
@@ -218,7 +225,7 @@ class CommunityDispatch:
             # Behind the shared meter the member has no meter: its import and export are the two signs of its net load.
             imports = np.maximum(net_load, 0.0)
             exports = np.maximum(-net_load, 0.0)
-        return pd.DataFrame({
+        hours = pd.DataFrame({
             "member": data.consumer_id,
             "slope": data.linear_disutility,                # discomfort cost, DKK per kWh of deviation
             "hour": list(T),
@@ -233,6 +240,10 @@ class CommunityDispatch:
             "import": imports,
             "export": exports,
         })
+        if meter is not None and meter.cap is not None:   # individual contract: the member has its own cap
+            hours["cap"] = meter.cap                                       # kW
+            hours["above_cap"] = np.maximum(imports - meter.cap, 0.0)      # import above the member's own cap, kW
+        return hours
 
     def _hourly_table(self, member_hourly: pd.DataFrame, prices: np.ndarray | None) -> pd.DataFrame:
         """Flows at the point the DSO meters (the connection point, or the sum of the members' meters)."""

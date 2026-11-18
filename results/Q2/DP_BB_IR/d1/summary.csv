@@ -1,3 +1,4 @@
 ,value
 model,"DP^BB,IR"
-status,no solution (none found within the time limit of 600 s)
+status,no solution in time
+time_limit_s,600

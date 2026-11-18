@@ -39,7 +39,7 @@ class SweepSpec:
     title: str              # the swept term in words, for the figure title
     label: str              # x-axis label of the figure
     base_value: float
-    panels: tuple = ()      # metrics drawn in the figure, one panel each; empty = no figure
+    panels: tuple           # metrics drawn in the figure, one panel each
     log_x: bool = False
 
     def to_config(self, cfg: DispatchConfig, value: float, f_base: float) -> DispatchConfig:
@@ -52,9 +52,8 @@ class SweepSpec:
 
 
 # The grids are denser around the transitions found in a first coarse pass. The cap grid reaches f = 7 so that it
-# also contains the regime where C's cap no longer binds. The discount and the cap are the main study and get a
-# figure; the penalty is a check, reported as a table only. The discount does not move the DSO metrics, so its figure
-# shows the cost only.
+# also contains the regime where C's cap no longer binds. The cap and the penalty figures show the cost and the DSO
+# metrics; the discount does not move the DSO metrics, so its figure shows the cost only.
 SWEEPS: dict[str, SweepSpec] = {
     "discount": SweepSpec(
         name="discount", param="beta", values=tuple(np.round(np.arange(0.0, 1.0001, 0.05), 2)),
@@ -70,7 +69,8 @@ SWEEPS: dict[str, SweepSpec] = {
     "penalty": SweepSpec(
         name="penalty", param="alpha",
         values=(0.25, 0.5, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0, 4.1, 4.2, 4.3, 4.5, 5.0, 6.0, 8.0, 10.0, 15.0, 20.0),
-        title="penalty", label=r"Penalty $\alpha^{DSO}$ (DKK/kWh)", base_value=10.0, log_x=True),
+        title="penalty", label=r"Penalty $\alpha^{DSO}$ (DKK/kWh)", base_value=10.0,
+        panels=("total_cost", "energy_above_cap", "peak_import"), log_x=True),
 }
 
 

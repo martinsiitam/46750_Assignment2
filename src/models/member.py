@@ -2,9 +2,10 @@
 
 Decision variables (one value per hour t, in kWh per hour = kW):
     load[t]           energy the member consumes.
-    abs_deviation[t]  how far the load is from the member's preferred load: |load[t] - reference_load[t]|.
-    pv[t]             energy the PV panel produces (it can be curtailed).
-    battery_chg[t]    energy put into the battery; battery_dis[t] energy taken out of it.
+    abs_deviation[t]  how far the load is from the member's preferred load: abs(load[t] - reference_load[t]).
+    pv[t]             energy the PV panel produces (it can be curtailed if not worth it).
+    battery_chg[t]    energy put into the battery; 
+    battery_dis[t]    energy taken out of the battery.
     battery_soc[t]    energy stored in the battery at the start of hour t (t = 0 ... 24), in kWh.
 
 Data of the member (attributes of InputData, see src/data_loader.py):

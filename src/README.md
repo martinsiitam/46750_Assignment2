@@ -52,7 +52,9 @@ The code and the CSV files use the short names; the figures use the plain names.
 **Output**
 
 - `results.py`: prints the results as tables in the console.
-- `plotting.py`: draws the figures. Each model has a fixed colour in every figure.
+- `plotting.py`: draws the figures. Each model has a fixed colour in every figure. R, I and C each get two
+  figures of their own: the import at the DSO meter against the cap, and a member-by-member figure with every
+  member's cost, import and load deviation (under individual contracts also each member's own cap).
 
 **Given with the assignment (used unchanged)**
 
