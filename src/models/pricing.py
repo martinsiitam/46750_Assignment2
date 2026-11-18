@@ -42,7 +42,7 @@ from src.models.member import MemberModel
 from src.models.member_kkt import MemberKKT
 
 MIP_GAP = 1e-4        # relative optimality gap (about 0.04 DKK on a 370 DKK welfare; results are shown to 0.01)
-THREADS = 6           # fixed, so that a solve that stops on the gap gives the same answer every time
+THREADS = 14           # fixed, so that a solve that stops on the gap gives the same answer every time
 TIME_LIMIT_S = 600
 INDIFFERENCE_TOL_KWH = 1e-4   # a member is indifferent in an hour if its best schedules differ by more than this
 # Files a solved variant writes into its folder (see DispatchResult.save and main.py)
@@ -51,8 +51,8 @@ RESULT_FILES = ("summary.csv", "members.csv", "hourly.csv", "member_hourly.csv",
 # How a solve ended: the "status" in the summaries, the Q2 tables and the cap-sweep figure
 OPTIMAL = "optimal"                           # solved to the MIP gap
 TIME_LIMIT = "time limit"                     # the best solution found when the time ran out (see its mip_gap)
-INFEASIBLE = "infeasible"                     # proven: the requirements cannot all be met
-NO_SOLUTION_IN_TIME = "no solution in time"   # none found within the time limit; not proven infeasible
+INFEASIBLE = "infeasible"                     # proven infeasible == the requirements cannot all be met
+NO_SOLUTION_IN_TIME = "no solution in time"   # none found within the time limit == not proven infeasible
 
 
 class ModelNotSolved(RuntimeError):
@@ -84,26 +84,32 @@ class DynamicPricing(CommunityDispatch):
     def __init__(self, community, pricing: PricingConfig | str, contract: DispatchConfig = CONFIGS["C"],
                  start: DispatchResult | None = None, time_limit_s: float = TIME_LIMIT_S, verbose: bool = False):
         self.pricing = PRICING_CONFIGS[pricing] if isinstance(pricing, str) else pricing
-        self.start = start                  # solved model to start the search from (default: C at the same terms)
+        self.start = start # solved model to start the search from (default: C at the same terms)
         self.time_limit_s = time_limit_s
         super().__init__(community, replace(contract, name=self.pricing.name), verbose)
 
     def build(self) -> "DynamicPricing":
         super().build()   # members, connection point, cap and the welfare objective of C
-        self.central = solve(self.community, replace(self.config, name="C"))   # C at the same contract terms
-        self.cost_R = solve(self.community, "R").members["total_cost"]           # each member's cost without contract
+        # Solve central and case as a start on the same terms
+        self.central = solve(self.community, replace(self.config, name="C"))   # C
+        self.cost_R = solve(self.community, "R").members["total_cost"] # each member's cost without contract
         p = np.asarray(self.community.energy_price, dtype=float)
         price_min = p - self.tau_exp   # lowest posted price: what exported energy is worth to the community
         price_max = p + self.alpha     # highest posted price: what the dearest (penalised) import costs
+        # Confine the price into the limits before starting because we can only get better from here
         self.price = self.m.addVars(self.T, lb=price_min.tolist(), ub=price_max.tolist(), name="price")
+        # Each members KKT conditions
         self.kkt = {n: MemberKKT(self.m, member, self.price, price_min, price_max).build()
                     for n, member in self.members.items()}
-
+        
         if self.pricing.budget_balance:
+            # Add two SOS1 rules every hour: 1) can only import or export 2) Use the cap before penalty
             self._add_exact_grid_bill()
+            # Connstraint so that the manager breaks even
             self.m.addLConstr(gp.quicksum(k.payment for k in self.kkt.values()) == self.grid_bill,
                               name="budget_balance")
         if self.pricing.individual_rationality is not None:
+            # This is either community rationality or single member rationality
             self._add_individual_rationality()
 
         self.m.setParam("MIPGap", MIP_GAP)
@@ -129,6 +135,7 @@ class DynamicPricing(CommunityDispatch):
             self.m.addSOS(GRB.SOS_TYPE1, [meter.imp[t], meter.exp[t]])
             unused_cap = self.m.addVar(lb=0.0, ub=float(meter.cap[t]), name=f"community_unused_cap[{t}]")
             self.m.addLConstr(unused_cap == float(meter.cap[t]) - meter.below[t], name=f"community_unused_cap_def[{t}]")
+            # Meter can show penalized excess only after the cap is fully used. At most one of these two variables to be positive
             self.m.addSOS(GRB.SOS_TYPE1, [meter.excess[t], unused_cap])
 
     def _add_individual_rationality(self) -> None:
