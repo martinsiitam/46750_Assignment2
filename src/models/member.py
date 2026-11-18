@@ -78,6 +78,8 @@ class MemberModel:
         else:
             chg = dis = {t: 0 for t in T}
 
+        # Members net load
         self.net_load = {t: load[t] + chg[t] - pv[t] - dis[t] for t in T}
+        # Members local cost
         self.local_cost = gp.quicksum(DT * (d.linear_disutility * deviation[t] + d.pv_marginal_cost * pv[t]) for t in T)
         return self
