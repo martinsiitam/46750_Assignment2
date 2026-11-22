@@ -111,7 +111,8 @@ def run_q2_model(community, variant: str, opt: Options) -> int:
         result = solve_pricing(community, variant)
     except ModelNotSolved as err:   # whether a requirement can be met is itself a result, so it is saved too
         print(f"\nNo solution: {err}")
-        report_saved(save_no_solution(folder, PRICING_CONFIGS[variant].name, err.status, TIME_LIMIT_S), folder)
+        report_saved(save_no_solution(folder, PRICING_CONFIGS[variant].name, err.status, TIME_LIMIT_S, err.closest),
+                     folder)
         return 0
     print_result(result)
     paths = result.save(folder)

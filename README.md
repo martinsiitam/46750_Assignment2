@@ -21,10 +21,9 @@ Check the installation with `python main.py`, which prints the base case (second
 
 Run from the repository root. The defaults are the base case: community `base`, day `d1`.
 
-Run times are approximate, from our runs on a laptop with 6 Gurobi threads. The Q1 models are linear programs that
-solve in under 0.1 s each, so the Q1 commands are dominated by start-up and model building. The Q2 models are MILPs
-with a time limit per solve (600 s, or 300 s in the cap sweep; DECISIONS D20), which bounds their run time.
-`--visuals` adds a few seconds.
+Run times are approximate, from our runs with 14 Gurobi threads. The Q1 models are linear programs that solve in
+under 0.1 s each, so the Q1 commands are dominated by start-up and model building. The Q2 models are MILPs with a
+time limit per solve (600 s, or 300 s in the cap sweep), which bounds their run time. `--visuals` adds a few seconds.
 
 | Report | Command | Run time |
 |---|---|---|
@@ -38,10 +37,10 @@ with a time limit per solve (600 s, or 300 s in the cap sweep; DECISIONS D20), w
 | Validation of Q1 (C without cap and discount = R) | `python main.py --question validate_q1` | seconds |
 | §2: model DP (posted prices, cap only) | `python main.py --question question2_dp` | seconds |
 | §2: DP^BB (+ budget balance) | `python main.py --question question2_dp_bb` | ≈ 1.2 min |
-| §2: DP^BB,IR (+ individual rationality vs R, one uniform price) | `python main.py --question question2_dp_bb_ir` | ≈ 12 min (DP^BB first, then up to the 600 s limit) |
+| §2: DP^BB,IR (+ individual rationality vs R, one uniform price) | `python main.py --question question2_dp_bb_ir` | up to ≈ 21 min (DP^BB first, then two solves of up to 600 s each) |
 | §2: DP^BB,IR-fee (+ individual rationality, with a fixed daily fee per member) | `python main.py --question question2_dp_bb_ir_fee` | ≈ 1.5 min (DP^BB first) |
 | §2: the pricing steps against R, I and C | `python main.py --question question2_compare` | ≈ 15 min |
-| §2: the pricing steps along the cap factor f | `python main.py --question question2_sweep_cap` | ≈ 25 min (four solves stop at the 300 s limit) |
+| §2: the pricing steps along the cap factor f | `python main.py --question question2_sweep_cap` | ≈ 25 min (four solves stop at the 300 s limit; a DP^BB,IR point that reaches zero shortfall adds a second solve) |
 | Validation of Q2 (DP = C, KKT residuals, indifferent hours) | `python main.py --question validate_q2` | ≈ 6 min |
 | Q3 | not implemented yet | – |
 
@@ -59,15 +58,16 @@ created on the first run. For a community other than the base one, the day folde
 
 | Folder | Content |
 |---|---|
-| `Q1/R/`, `Q1/I/`, `Q1/C/` | `summary.csv` (with the load deviation per slope class, `load_deviation_kWh_slope_<slope>`), `members.csv` (with each member's `load_deviation_kWh`; for I also its own cap `cap_kW`, `hours_above_cap` and `energy_above_cap`), `hourly.csv`, `member_hourly.csv` (every member's dispatch in every hour; for I also its own `cap` and its import `above_cap`); with `--visuals` `imports_vs_cap.png` and `members.png` (every member's cost, import and load deviation; C also `prices.png`) |
+| `Q1/R/`, `Q1/I/`, `Q1/C/` | `summary.csv` (with the load deviation per slope class, `load_deviation_kWh_slope_<slope>`), `members.csv` (with each member's `load_deviation_kWh`; for I also its own cap `cap_kW`, `hours_above_cap` and `energy_above_cap`), `hourly.csv`, `member_hourly.csv` (every member's dispatch in every hour; for I also its own `cap` and its import `above_cap`); with `--visuals` `imports_vs_cap.png` and `members.png` (every member's cost, import and load deviation; C also `prices.png`: the internal price and the value of the cap in every hour, with a table of the day's costs) |
 | `Q1/compare/` | `summary.csv` (Table 5 and the settlement totals), `members.csv`; with `--visuals` `member_costs.png` |
 | `Q1/sweeps/` | `<sweep>.csv` (one row per value and model, with the load deviation per slope class), `<sweep>_breakeven.csv`; with `--visuals` `discount.png`, `cap.png`, `penalty.png` |
-| `Q2/DP/`, `Q2/DP_BB/`, `Q2/DP_BB_IR/`, `Q2/DP_BB_IR_fee/` | `summary.csv`, `members.csv`, `hourly.csv`, `member_hourly.csv` (its column `indifferent` marks the indifferent member-hours); with `--visuals` `imports_vs_cap.png` and `prices.png` (posted price and the manager's hourly earnings, with C in grey for comparison). The fee variant's `members.csv` also has each member's `fee` and `cost_after_fee`. A variant without a solution leaves only a `summary.csv` with its status: `infeasible` (proven) or `no solution in time` (not proven infeasible) |
+| `Q2/DP/`, `Q2/DP_BB/`, `Q2/DP_BB_IR/`, `Q2/DP_BB_IR_fee/` | `summary.csv`, `members.csv`, `hourly.csv`, `member_hourly.csv` (its column `indifferent` marks the indifferent member-hours); with `--visuals` `imports_vs_cap.png` and `prices.png` (posted price and the manager's hourly earnings, with C in grey for comparison, and a table of the day's costs: total cost, local cost, grid bill, member payments and what the manager keeps). The fee variant's `members.csv` also has each member's `fee` and `cost_after_fee`. A variant without a solution leaves only a `summary.csv` with its status: `infeasible` (proven) or `no solution in time` (not proven infeasible). For DP^BB,IR the prices closest to individual rationality are saved instead (the four CSV files, no figures): the status stays, `ir_shortfall_total` is the smallest total shortfall against R found, `ir_shortfall_bound` its lower bound (DKK), and `members.csv` shows who is still worse off |
 | `Q2/compare/` | `summary.csv` (one row per model: cost, cost of each step, value recovered, budget, members not worse off than R and I, their total shortfall and who they are, solve status; for the fee step, after the fees), `members.csv`; with `--visuals` `member_benefits.png` |
 | `Q2/sweeps/` | `cap.csv` (one row per cap factor and model, with the solve status, MIP gap and KKT residuals); with `--visuals` `cap.png` |
 
 For C and the DP variants, `hourly.csv` also holds the manager's earnings in every hour (`payments`, `grid_bill`,
-`manager_earnings` = payments - grid bill), which add up to the daily `manager_budget` in `summary.csv`.
+`manager_earnings` = payments - grid bill), which add up to the daily `manager_budget` in `summary.csv` (called
+"Manager keeps" in the figures).
 
 Nothing is written until a command is run; `results/` is not part of the repository.
 
@@ -97,9 +97,15 @@ The input data in `data/` is used unchanged. Variations are built in code. The f
 
 - Question 1 contains only linear programs. Several of them have more than one optimal schedule: the costs are
   unique (total, and per member under R and I), the flows are not. The reported schedule is the one Gurobi returns.
-- The Question 2 models are MILPs (Gurobi SOS1, relative MIP gap 1e-4, 6 threads, time limit 600 s per solve),
-  started from C's solution at the same contract terms. A solve that stops on the gap is repeatable; one that stops
-  on the time limit prints a warning with its gap.
+- The Question 2 models are MILPs (Gurobi SOS1, relative MIP gap 1e-4, 14 threads, time limit 600 s per solve).
+  DP and DP^BB start from C's solution at the same contract terms, the IR variants from DP^BB's. A solve that stops
+  on the gap is repeatable; one that stops on the time limit prints a warning with its gap and is not exactly
+  repeatable.
+- DP^BB,IR is solved in two steps. The first minimises the members' total shortfall against R (the DKK by which
+  they are worse off than with no contract), so the solver always has a solution and its bound shows how close one
+  uniform price can get. If the shortfall reaches zero, the second step maximises welfare with nobody worse off; if
+  not, the prices closest to individual rationality are saved. For this variant the battery duals in the members'
+  KKT conditions also get bounds, which tightens the model without excluding any valid member response.
 - Sweep break-evens are read from the grid (linear interpolation between the two grid points around a change), so
   they are approximate; `*_breakeven.csv` gives the bracket.
 - `Model too large for size-limited license` means the academic licence is not active.

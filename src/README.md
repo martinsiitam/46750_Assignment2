@@ -33,10 +33,14 @@ The code and the CSV files use the short names; the figures use the plain names.
   tables (a summary, one row per member, one row per hour) and saves them.
 - `member_kkt.py`: Question 2. The optimality conditions (KKT conditions) of one member who reacts to posted prices.
   Writing them as constraints lets the manager's problem "know" how every member will react to the prices it sets.
+  For DP^BB,IR the battery's conditions also get limits, which makes the problem easier to solve and leaves out no
+  reaction the member could have.
 - `pricing.py`: Question 2. The manager's problem: choose hourly prices so that the community is as well off as
   possible, given how the members react (the conditions from `member_kkt.py`). This makes the two-level problem
   into one mixed-integer program. Switches add a balanced budget and "nobody worse off", which gives the variants
-  DP, DP^BB, DP^BB,IR and DP^BB,IR-fee.
+  DP, DP^BB, DP^BB,IR and DP^BB,IR-fee. DP^BB,IR is solved in two steps: first the prices that leave the members as
+  little worse off than with no contract as possible, then, if nobody is worse off, the best prices for the
+  community. If somebody stays worse off, the closest prices found are saved instead.
 
 **Experiments and checks**
 
@@ -54,7 +58,9 @@ The code and the CSV files use the short names; the figures use the plain names.
 - `results.py`: prints the results as tables in the console.
 - `plotting.py`: draws the figures. Each model has a fixed colour in every figure. R, I and C each get two
   figures of their own: the import at the DSO meter against the cap, and a member-by-member figure with every
-  member's cost, import and load deviation (under individual contracts also each member's own cap).
+  member's cost, import and load deviation (under individual contracts also each member's own cap). C and the
+  pricing variants also get a price figure: the price the members pay in every hour, with a table of the day's
+  costs on top (total cost, local cost, grid bill, member payments and what the manager keeps).
 
 **Given with the assignment (used unchanged)**
 

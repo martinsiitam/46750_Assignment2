@@ -238,14 +238,15 @@ def plot_prices(result: DispatchResult, reference: DispatchResult | None = None)
     p = h["price"].to_numpy()
     has_cap_values = "cap_dual" in h
     shown = [result] + ([reference] if reference is not None else [])
-    fig, table_ax, panels = _new_figure(9, [3.2, 1.6], table_rows=len(shown))
+    fig, table_ax, panels = _new_figure(11, [3.2, 1.6], table_rows=len(shown))
     ax_price, ax_lower = panels
 
-    rows = [[MODEL_NAMES[r.name], _dkk(r.summary["payments"]), _dkk(r.summary["grid_bill"]),
-             _dkk(r.summary["manager_budget"])]
+    # Total cost = local cost + grid bill; manager keeps = member payments - grid bill
+    rows = [[MODEL_NAMES[r.name], _dkk(r.summary["total_cost"]), _dkk(r.summary["local_cost"]),
+             _dkk(r.summary["grid_bill"]), _dkk(r.summary["payments"]), _dkk(r.summary["manager_budget"])]
             for r in shown]
-    _table(table_ax, ["Model", "Member payments\n(DKK)", "Grid bill\n(DKK)", "Manager budget\n(DKK)"], rows,
-           [r.name for r in shown])
+    _table(table_ax, ["Model", "Total cost\n(DKK)", "Local cost\n(DKK)", "Grid bill\n(DKK)",
+                      "Member payments\n(DKK)", "Manager\nkeeps (DKK)"], rows, [r.name for r in shown])
 
     ax_price.step(HOURS, p + s["tau_imp"], where="mid", color=REFERENCE_GREY, ls=":", lw=1.2,
                   label="Import price (day-ahead + discounted import tariff)")

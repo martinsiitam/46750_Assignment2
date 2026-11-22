@@ -1,4 +1,6 @@
 ,value
 model,"DP^BB,IR"
-status,Gurobi status 11
-time_limit_s,1200
+status,no solution in time
+time_limit_s,600
+ir_shortfall_best,25.06614117766238
+ir_shortfall_bound,0.0

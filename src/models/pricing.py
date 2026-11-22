@@ -25,6 +25,9 @@ The fee variant handles the case where one uniform price cannot make every membe
 changes no member's schedule, so it costs no welfare, and the fees add up to zero, so the budget stays balanced. With
 fees, everybody can be made individually rational exactly when the members together pay no more than under R: the
 model only adds that aggregate condition, and the fees are then set by a simple rule (see _add_fees).
+
+DP^BB,IR is solved in two steps (see _minimise_ir_shortfall): first the smallest total shortfall against R that one
+uniform price can reach, then, if that is zero, the best welfare with every member individually rational.
 """
 from __future__ import annotations
 
@@ -56,10 +59,17 @@ NO_SOLUTION_IN_TIME = "no solution in time"   # none found within the time limit
 
 
 class ModelNotSolved(RuntimeError):
-    """A variant without a solution. Its status says why: INFEASIBLE or NO_SOLUTION_IN_TIME."""
+    """A variant without a solution. Its status says why: INFEASIBLE or NO_SOLUTION_IN_TIME. For DP^BB,IR, `closest`
+    is the solution closest to IR that was found, if any (see _minimise_ir_shortfall and save_no_solution)."""
 
-    def __init__(self, variant: str, status: str):
-        super().__init__(f"{variant}: {status}")
+    def __init__(self, variant: str, status: str, closest: DispatchResult | None = None):
+        self.closest = closest
+        shortfall = ""
+        if closest is not None:
+            s = closest.summary
+            shortfall = (f"; closest to IR found: total shortfall {s['ir_shortfall_total']:.2f} DKK "
+                         f"(lower bound {s['ir_shortfall_bound']:.2f} DKK)")
+        super().__init__(f"{variant}: {status}{shortfall}")
         self.status = status
 
 
@@ -68,12 +78,14 @@ class PricingConfig:
     name: str
     budget_balance: bool = False
     individual_rationality: str | None = None   # None, "hard" (uniform price only) or "fee" (with fixed fees)
+    bound_battery_duals: bool = False           # give the battery duals bounds (see MemberKKT._battery_conditions)
 
 
 PRICING_CONFIGS: dict[str, PricingConfig] = {
     "DP": PricingConfig("DP"),
     "DP_BB": PricingConfig("DP^BB", budget_balance=True),
-    "DP_BB_IR": PricingConfig("DP^BB,IR", budget_balance=True, individual_rationality="hard"),
+    "DP_BB_IR": PricingConfig("DP^BB,IR", budget_balance=True, individual_rationality="hard",
+                              bound_battery_duals=True),
     "DP_BB_IR_fee": PricingConfig("DP^BB,IR-fee", budget_balance=True, individual_rationality="fee"),
 }
 
@@ -86,6 +98,7 @@ class DynamicPricing(CommunityDispatch):
         self.pricing = PRICING_CONFIGS[pricing] if isinstance(pricing, str) else pricing
         self.start = start # solved model to start the search from (default: C at the same terms)
         self.time_limit_s = time_limit_s
+        self.ir_shortfall = None   # DP^BB,IR: each member's cost above its cost under R (DKK), see solve
         super().__init__(community, replace(contract, name=self.pricing.name), verbose)
 
     def build(self) -> "DynamicPricing":
@@ -99,7 +112,8 @@ class DynamicPricing(CommunityDispatch):
         # Confine the price into the limits before starting because we can only get better from here
         self.price = self.m.addVars(self.T, lb=price_min.tolist(), ub=price_max.tolist(), name="price")
         # Each members KKT conditions
-        self.kkt = {n: MemberKKT(self.m, member, self.price, price_min, price_max).build()
+        self.kkt = {n: MemberKKT(self.m, member, self.price, price_min, price_max,
+                                 self.pricing.bound_battery_duals).build()
                     for n, member in self.members.items()}
         
         if self.pricing.budget_balance:
@@ -115,6 +129,7 @@ class DynamicPricing(CommunityDispatch):
         self.m.setParam("MIPGap", MIP_GAP)
         self.m.setParam("Threads", THREADS)
         self.m.setParam("TimeLimit", self.time_limit_s)
+        self.m.setParam("OutputFlag", 1)
         self._start_from(self.start if self.start is not None else self.central)
         return self
 
@@ -139,12 +154,15 @@ class DynamicPricing(CommunityDispatch):
             self.m.addSOS(GRB.SOS_TYPE1, [meter.excess[t], unused_cap])
 
     def _add_individual_rationality(self) -> None:
-        """Hard: every member's cost (local cost + payment) is at most its cost under R.
+        """Hard: every member's cost (local cost + payment) is at most its cost under R, plus a shortfall that the
+        first solve minimises and the second fixes at zero (see _minimise_ir_shortfall).
         Fee: only the members together pay at most what they pay under R; fixed fees then make each member IR."""
         member_costs = {n: member.local_cost + self.kkt[n].payment for n, member in self.members.items()}
         if self.pricing.individual_rationality == "hard":
+            self.ir_shortfall = self.m.addVars(list(member_costs), lb=0.0, name="ir_shortfall")
             for n, cost in member_costs.items():
-                self.m.addLConstr(cost <= float(self.cost_R[n]), name=f"{n}_individual_rationality")
+                self.m.addLConstr(cost - self.ir_shortfall[n] <= float(self.cost_R[n]),
+                                  name=f"{n}_individual_rationality")
         else:
             self.m.addLConstr(gp.quicksum(member_costs.values()) <= float(self.cost_R.sum()),
                               name="individual_rationality_together")
@@ -152,30 +170,77 @@ class DynamicPricing(CommunityDispatch):
     def _start_from(self, result: DispatchResult) -> None:
         """Start the search from a solved model: its schedule and its prices (for C: its internal prices). From C,
         DP is feasible and optimal at once; without any start the solver is still 2.8 % from optimal after 600 s. The
-        IR variants start from DP^BB, which already balances the budget. Gurobi fills in the missing values."""
+        IR variants start from DP^BB, which already balances the budget. Gurobi fills in the missing values.
+        With bounded battery duals (DP^BB,IR) the start's duals may lie outside the bounds, so they are left out too:
+        the prices and schedules are given, and Gurobi works out the duals that go with them."""
         self.m.update()
+        skip_duals = self.pricing.bound_battery_duals
         for var in result.model.getVars():
             same_var = self.m.getVarByName(var.VarName)
-            if same_var is not None:
+            if same_var is not None and not (skip_duals and "_dual_" in var.VarName):
                 same_var.Start = var.X
         start_price = result.hourly["internal_price"].to_numpy()
         for t in self.T:
             self.price[t].Start = float(np.clip(start_price[t], self.price[t].LB, self.price[t].UB))
 
     def solve(self) -> DispatchResult:
+        first_solve_s = self._minimise_ir_shortfall() if self.ir_shortfall is not None else 0.0
         self.m.optimize()
         if self.m.SolCount == 0:
-            # Gurobi may only say "infeasible or unbounded". The welfare of any variant is at most C's welfare, so
-            # the model cannot be unbounded, and that status also means infeasible.
-            statuses = {GRB.INFEASIBLE: INFEASIBLE, GRB.INF_OR_UNBD: INFEASIBLE, GRB.TIME_LIMIT: NO_SOLUTION_IN_TIME}
-            raise ModelNotSolved(self.pricing.name, statuses.get(self.m.Status, f"Gurobi status {self.m.Status}"))
+            raise ModelNotSolved(self.pricing.name, self._status_without_solution())
         if self.m.Status != GRB.OPTIMAL:
             print(f"[WARN] {self.pricing.name}: time limit reached; best solution kept, MIP gap {self.m.MIPGap:.2e}")
         result = self._extract()
+        result.summary["solve_time_s"] += first_solve_s   # DP^BB,IR: both solves
         self._add_pricing_results(result)
         if self.pricing.individual_rationality == "fee":
             self._add_fees(result)
         return result
+
+    def _status_without_solution(self) -> str:
+        """Why a solve ended without a solution. Gurobi may only say "infeasible or unbounded". The welfare of any
+        variant is at most C's welfare, so the model cannot be unbounded, and that status also means infeasible."""
+        statuses = {GRB.INFEASIBLE: INFEASIBLE, GRB.INF_OR_UNBD: INFEASIBLE, GRB.TIME_LIMIT: NO_SOLUTION_IN_TIME}
+        return statuses.get(self.m.Status, f"Gurobi status {self.m.Status}")
+
+    def _minimise_ir_shortfall(self) -> float:
+        """First solve of DP^BB,IR: how close can one uniform price come to making every member IR?
+
+        With the welfare objective the solver must find prices that meet every member's IR constraint at once. Until it
+        does it has nothing, and its bound only says how cheap a solution could be, not whether one exists. So the
+        first solve minimises the total shortfall (the DKK by which members are worse off than under R), with budget
+        balance and the members' responses kept. The DP^BB start is feasible here, so the solver always has a
+        solution, and its bound is the smallest shortfall any uniform price can reach:
+            shortfall zero         the second solve maximises welfare with every shortfall fixed at zero, from here
+            bound above zero       no uniform price makes every member IR: proven infeasible
+            neither in time        no solution in time
+        If the shortfall stays above zero, the solution closest to IR is passed on with that status, and main.py
+        saves it like a result (see save_no_solution). Returns the time of the first solve (s)."""
+        welfare, sense = self.m.getObjective(), self.m.ModelSense
+        self.m.setObjective(self.ir_shortfall.sum(), GRB.MINIMIZE)
+        self.m.setParam("MIPGapAbs", IR_TOL)   # stop once the shortfall is zero, or its minimum is proven
+        self.m.optimize()
+        if self.m.SolCount == 0:
+            raise ModelNotSolved(self.pricing.name, self._status_without_solution())
+        if self.m.ObjVal > IR_TOL:
+            # The prices closest to IR; members.csv then shows who is still worse off than under R, and by how much
+            closest = self._extract()
+            self._add_pricing_results(closest)
+            s = closest.summary
+            s["status"] = INFEASIBLE if self.m.ObjBound > IR_TOL else NO_SOLUTION_IN_TIME
+            s["time_limit_s"] = self.time_limit_s
+            s["ir_shortfall_bound"] = self.m.ObjBound   # no uniform price gets the shortfall below this (DKK)
+            s["solution"] = "closest to IR found: smallest total shortfall, IR not met, welfare not maximised"
+            raise ModelNotSolved(self.pricing.name, s["status"], closest)
+        first_solve_s = self.m.Runtime
+        # Second solve: the welfare objective, every member IR, starting from the prices just found
+        variables = self.m.getVars()
+        self.m.setAttr("Start", variables, self.m.getAttr("X", variables))
+        for shortfall in self.ir_shortfall.values():
+            shortfall.UB = shortfall.Start = 0.0
+        self.m.setObjective(welfare, sense)
+        self.m.setParam("MIPGapAbs", 1e-10)    # Gurobi's default again
+        return first_solve_s
 
     def _add_fees(self, result: DispatchResult) -> None:
         """Fixed daily fees that make every member individually rational without changing anything else.
@@ -274,11 +339,17 @@ def solve_pricing(community, pricing: PricingConfig | str, contract: DispatchCon
     return DynamicPricing(community, config, contract, start, time_limit_s).build().solve()
 
 
-def save_no_solution(folder: Path, variant_name: str, status: str, time_limit_s: float) -> list[Path]:
+def save_no_solution(folder: Path, variant_name: str, status: str, time_limit_s: float,
+                     closest: DispatchResult | None = None) -> list[Path]:
     """Record that a variant has no solution, so that older output files cannot be mistaken for this run: remove
-    the previous results of this variant and write a summary.csv that holds only the model and the outcome."""
+    the previous results of this variant and write a summary.csv that holds only the model and the outcome.
+    For DP^BB,IR the solution closest to IR is saved instead, like a result (its summary holds the status, the total
+    shortfall, its lower bound and a note). No figures are drawn for it: they would call it the model in which nobody
+    is worse off."""
     for old_file in RESULT_FILES:
         (folder / old_file).unlink(missing_ok=True)
+    if closest is not None:
+        return closest.save(folder)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "summary.csv"
     outcome = {"model": variant_name, "status": status, "time_limit_s": time_limit_s}

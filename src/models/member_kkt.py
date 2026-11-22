@@ -46,9 +46,11 @@ from src.models.member import MemberModel
 class MemberKKT:
     """Adds the dual variables, stationarity and complementarity conditions of one member to the model."""
 
-    def __init__(self, model: gp.Model, member: MemberModel, price, price_min: np.ndarray, price_max: np.ndarray):
+    def __init__(self, model: gp.Model, member: MemberModel, price, price_min: np.ndarray, price_max: np.ndarray,
+                 bound_battery_duals: bool = False):
         self.m, self.member, self.data, self.price = model, member, member.data, price
         self.price_min, self.price_max = price_min, price_max   # the limits of the posted price in every hour
+        self.bound_battery_duals = bound_battery_duals          # only DP^BB,IR uses it (see _battery_conditions)
         self.T = member.T
         self.pairs: list[tuple[gp.Var, gp.Var]] = []   # (slack, dual) of every complementarity condition
         self.dual_objective = None
@@ -148,20 +150,39 @@ class MemberKKT:
 
     # ------------------------------------------------------------------ battery
     def _battery_conditions(self) -> gp.LinExpr:
+        """With bound_battery_duals the battery duals get bounds, like the load and PV duals. They come from the value
+        of one more kWh stored (minus dual_storage): the battery ends the day as full as it started, so that kWh is
+        either sold in some hour (worth eta_discharge * price) or replaces a purchase (worth price / eta_charge).
+        Cutting any dual solution to this range gives another valid one, so no response of the member is lost.
+        The power and state-of-charge duals follow from their stationarity, as only one limit can be tight at a time.
+        Without the switch every bound is infinite, as before."""
         d, v, T = self.data, self.member.var, self.T
         charge, discharge, soc = v["battery_chg"], v["battery_dis"], v["battery_soc"]
         eta_charge, eta_discharge = d.battery_charging_efficiency, d.battery_discharging_efficiency
         p_charge, p_discharge, capacity = d.battery_max_charge_kW, d.battery_max_discharge_kW, d.battery_capacity_kWh
         last = d.n_hours
+        if self.bound_battery_duals:
+            low_price, high_price = float(self.price_min.min()), float(self.price_max.max())
+            value_min = min(eta_discharge * low_price, low_price / eta_charge)
+            value_max = max(eta_discharge * high_price, high_price / eta_charge)
+        else:
+            value_min, value_max = -np.inf, np.inf
 
-        dual_storage = {t: self._dual(f"dual_storage[{t}]", free=True) for t in T}
+        dual_storage = {t: self.m.addVar(lb=-value_max, ub=-value_min, name=f"{d.consumer_id}_dual_storage[{t}]")
+                        for t in T}
         dual_soc_initial = self._dual("dual_soc_initial", free=True)
         dual_soc_final = self._dual("dual_soc_final", free=True)
         dual_objective = gp.LinExpr(d.battery_initial_soc_kWh * dual_soc_initial)
 
         for t in T:
-            dual_charge_max, dual_charge_min = self._dual(f"dual_charge_max[{t}]"), self._dual(f"dual_charge_min[{t}]")
-            dual_dis_max, dual_dis_min = self._dual(f"dual_discharge_max[{t}]"), self._dual(f"dual_discharge_min[{t}]")
+            dual_charge_max = self._dual(f"dual_charge_max[{t}]",
+                                         upper=DT * (eta_charge * value_max - self.price_min[t]))
+            dual_charge_min = self._dual(f"dual_charge_min[{t}]",
+                                         upper=DT * (self.price_max[t] - eta_charge * value_min))
+            dual_dis_max = self._dual(f"dual_discharge_max[{t}]",
+                                      upper=DT * (self.price_max[t] - value_min / eta_discharge))
+            dual_dis_min = self._dual(f"dual_discharge_min[{t}]",
+                                      upper=DT * (value_max / eta_discharge - self.price_min[t]))
             # Stationarity of charging: buying one kWh at the price must balance the energy it adds to the battery
             # (eta_charge kWh, each worth minus dual_storage) and the charging limits.
             self.m.addLConstr(DT * self.price[t] == dual_charge_min - dual_charge_max
@@ -178,7 +199,8 @@ class MemberKKT:
             dual_objective -= p_charge * dual_charge_max + p_discharge * dual_dis_max
 
         for k in range(last + 1):
-            dual_soc_max, dual_soc_min = self._dual(f"dual_soc_max[{k}]"), self._dual(f"dual_soc_min[{k}]")
+            dual_soc_max = self._dual(f"dual_soc_max[{k}]", upper=value_max - value_min)
+            dual_soc_min = self._dual(f"dual_soc_min[{k}]", upper=value_max - value_min)
             # Stationarity of the stored energy at the start of hour k: it links the energy balance of the hour
             # before (k - 1) and of hour k, and the first and last hour are tied to the initial state of charge.
             balance_terms = (dual_storage[k - 1] if k >= 1 else 0.0) - (dual_storage[k] if k < last else 0.0)
