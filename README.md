@@ -48,6 +48,12 @@ Options:
 - `--visuals` also saves the figures (PNG).
 - `--no-show` saves them without opening windows.
 - `--day d1…d7` runs another day.
+- `--days_comparison` (with the `--question` of one model, e.g. `question1_base` or `question2_dp_bb`) solves
+  nothing: it reads the days already saved for that model and draws them side by side. It writes
+  `results/<question>/<model>/days/`: `summary.csv` (one row per day) and `imports_vs_cap.png`.
+  Add `--compare_with <question of a second model>` to draw the second model under the first, on the days saved for
+  both, with one table column per model; for example `python main.py --question question1_community
+  --days_comparison --compare_with question2_dp_bb` writes `results/Q2/compare/days/C_vs_DP_BB.png`.
 - `--members` prints the member inputs.
 - `--demo` runs the starter scenario-generation demo.
 - `--community <name>` loads another member mix (its cap and shares must then be recomputed from its own R,

@@ -129,7 +129,7 @@ class DynamicPricing(CommunityDispatch):
         self.m.setParam("MIPGap", MIP_GAP)
         self.m.setParam("Threads", THREADS)
         self.m.setParam("TimeLimit", self.time_limit_s)
-        self.m.setParam("OutputFlag", 1)
+        self.m.setParam("OutputFlag", 0)
         self._start_from(self.start if self.start is not None else self.central)
         return self
 
