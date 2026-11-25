@@ -25,6 +25,6 @@ load_deviation_kWh_slope_0.25,13.679999999999994
 load_deviation_kWh_slope_0.5,0.12000000000000227
 load_deviation_kWh_slope_1,4.052314039881821e-15
 load_deviation_kWh_slope_2,2.9976021664879227e-15
-solve_time_s,0.007999897003173828
+solve_time_s,0.006000041961669922
 n_vars,2504
 n_constrs,2528

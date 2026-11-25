@@ -1,0 +1,15 @@
+metric,label,unit,R,I,C,C_minus_R,C_minus_R_pct,C_minus_I
+total_cost,Total economic cost,DKK,691.4884860249302,625.7138221092717,580.4869917451525,-111.00149427977772,-16.052544116515598,-45.22683036411922
+local_cost,Local cost (discomfort + PV),DKK,91.60259249999994,166.8995207503,135.27606121883665,43.6734687188367,47.67710992332093,-31.623459531463368
+grid_bill,Grid bill,DKK,599.8858935249303,458.81430135897176,445.21093052631585,-154.6749629986145,-25.784064047538138,-13.603370832655912
+daily_import,Daily grid imports,kWh,374.0073912742382,363.1531014295381,341.877052631579,-32.13033864265924,-8.590829858520069,-21.276048797959106
+daily_export,Daily grid exports,kWh,0.0,0.0,0.0,0.0,,0.0
+peak_import,Peak grid import,kW,42.8,20.289979709999997,20.29,-22.509999999999998,-52.59345794392524,2.029000000192127e-05
+hours_above_cap,Hours above the cap,h,7.0,0.0,0.0,-7.0,-100.0,0.0
+energy_above_cap,Energy above the cap,kWh,83.64410526315788,0.0,0.0,-83.64410526315788,-100.00000000000001,0.0
+max_exceedance,Max exceedance,kW,22.509999999999998,0.0,0.0,-22.509999999999998,-100.00000000000001,0.0
+payments,Member payments to the manager,DKK,,,518.7621805263159,,,
+manager_budget,Manager budget (payments - grid bill),DKK,,,73.55125000000004,,,
+congestion_rent,Congestion rent (sum of cap * cap value),DKK,,,73.55124999999998,,,
+not_worse_off_than_R,Members not worse off than under R,members,,13.0,16.0,,,3.0
+not_worse_off_than_I,Members not worse off than under I,members,,,3.0,,,

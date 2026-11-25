@@ -1,6 +1,6 @@
 """Figures for the report (saved when a command is run with --visuals).
 
-    imports_vs_cap   import and export at the DSO meter against the cap, for one model (R, I or C)
+    imports_vs_cap   import at the DSO meter (export as negative import) against the cap, for one model (R, I or C)
     members          every member's daily cost, import and load deviation, for one model (R, I or C)
     prices          C's internal price against the day-ahead price, and the value of the cap in every hour
     member_costs     every member's daily cost under R, I and C
@@ -56,6 +56,13 @@ EXCEED_COLOR = "#e34948"
 INK, INK_2, INK_3 = "#0b0b0b", "#52514e", "#8c8b86"      # primary, secondary and muted text
 GRID, REFERENCE_GREY, ROW_SHADE = "#e4e3df", "#9a9993", "#f0efec"
 PV_FILL = "#dcdbd5"   # the light grey area of the PV production (load and PV are grey: no model owns them)
+# Import and export at the DSO meter are drawn as one line per model: the import minus the export, so an export shows
+# as a negative import. Under R and I the meter reading is the sum of the members' meters, so in a few hours one member
+# imports while another exports; the line then shows the difference (these hours are all far below the cap).
+NET_IMPORT = "import (below zero: export)"
+NO_SOLUTION = "No solution found in time"   # the legend label of the x that replaces a bar in above_cap
+WITHIN_CAP = "Within the cap all day"       # the legend label of the tick that replaces a bar of zero in above_cap
+CHECK_MARK = r"$\checkmark$"                # the tick, as a matplotlib marker
 FIGURE_DPI = 200
 TABLE_CHAR_WIDTH_IN = 0.075   # width of one bold character in a table, in inches (sizes the model column)
 HOURS = np.arange(24)
@@ -145,7 +152,8 @@ def _member_order(members) -> list[str]:
 
 # ---------------------------------------------------------------------------------------------------- one model
 def plot_imports_vs_cap(result: DispatchResult, reference: DispatchResult | None = None) -> plt.Figure:
-    """Import and export at the DSO meter in every hour, against the cap. A reference model is drawn in grey:
+    """The import at the DSO meter in every hour (an export as a negative import), against the cap. A reference model
+    is drawn in grey:
     R for I and C, and C for the dynamic-pricing variants. The table also splits the costs of the day:
         members' costs   every member's local cost plus what it pays (its own grid bill, or the manager)
         manager keeps    the manager's budget: the members' payments minus the grid bill ("-" without a manager)
@@ -170,11 +178,9 @@ def plot_imports_vs_cap(result: DispatchResult, reference: DispatchResult | None
         ax.bar(HOURS[above], (imports - cap)[above], bottom=cap[above], width=1.0, color=EXCEED_COLOR, alpha=0.25,
                lw=0, label="Import above the cap")
     if reference is not None:   # drawn on top and dashed, so it stays visible where both models import the same
-        ax.step(HOURS, reference.hourly["import"], where="mid", color=REFERENCE_GREY, ls="--", lw=1.5, zorder=3,
-                label=f"{MODEL_NAMES[reference.name]}: import")
-    ax.step(HOURS, imports, where="mid", color=color, label=f"{MODEL_NAMES[result.name]}: import")
-    ax.step(HOURS, -exports, where="mid", color=color, lw=1.5,
-            label=f"{MODEL_NAMES[result.name]}: export (negative)")
+        ax.step(HOURS, reference.hourly["import"] - reference.hourly["export"], where="mid", color=REFERENCE_GREY,
+                ls="--", lw=1.5, zorder=3, label=f"{MODEL_NAMES[reference.name]}: {NET_IMPORT}")
+    ax.step(HOURS, imports - exports, where="mid", color=color, label=f"{MODEL_NAMES[result.name]}: {NET_IMPORT}")
     cap_label = "Feeder cap (no contract: not priced)" if result.config.cap == "none" else "Cap"
     ax.step(HOURS, cap, where="mid", color=INK, ls=(0, (4, 3)), lw=1.2, label=f"{cap_label}, {s['cap_kW']:.2f} kW")
     ax.axhline(0, color=INK_3, lw=0.8)
@@ -207,7 +213,7 @@ def plot_days(res: DaysResult) -> plt.Figure:
               for column, label, decimals in DAY_ROWS]
     fig, _, (ax_numbers, ax_flow, ax_price) = _new_figure(12, [0.24 * len(lines), 3.4, 1.2])
     _day_numbers(ax_numbers, lines)
-    reference_label = f"{MODEL_NAMES[res.reference]}: import" if res.reference else ""
+    reference_label = f"{MODEL_NAMES[res.reference]}: {NET_IMPORT}" if res.reference else ""
     _day_flows(ax_flow, res, res.days, reference_label)
     ax_flow.tick_params(labelbottom=False)
     for i, d in enumerate(res.days):
@@ -225,24 +231,28 @@ def plot_days(res: DaysResult) -> plt.Figure:
 def plot_days_pair(first: DaysResult, second: DaysResult) -> plt.Figure:
     """Two models on every day saved for both, as in plot_days but without the price: one table with two columns under
     every day (first model left, second right; the cap, the same for both, spans the two), then one panel per model
-    with its import and export at the DSO meter against the cap, and the load and PV production of all members
-    together under that model. Both panels have the same scale. The coloured bar above each column of the table is
-    the colour of the model in its panel. A solve stopped at the time limit says so at the top of its day."""
+    with its import at the DSO meter (an export as a negative import) against the cap, and the load and PV of all
+    members together under that model. Both panels have the same scale. The table also gives the community cost, and
+    a peak import above the cap is shaded light red. The coloured bar above each column of the table is the colour of
+    the model in its panel. A solve stopped at the time limit says so at the top of its day."""
     saved_second = {d.day: d for d in second.days}
     pairs = [(d, saved_second[d.day]) for d in first.days if d.day in saved_second]
     days_first, days_second = [a for a, _ in pairs], [b for _, b in pairs]
     n = len(pairs)
     lines = [("", [f"{a.weekday} ({a.day})" for a in days_first]), ("", [("", "")] * n)]   # days, colour key
-    for column, label, decimals in DAY_ROWS:
+    red_cells = set()   # the peak imports above the cap
+    for column, label, decimals in DAY_ROWS + (("total_cost", "Community cost (DKK)", 2),):
         cells = []
-        for a, b in pairs:
+        for i, (a, b) in enumerate(pairs):
             text_first = _number_text(first.table.loc[a.day, column], decimals)
             text_second = _number_text(second.table.loc[b.day, column], decimals)
             same_cap = column == "cap_kW" and text_first == text_second
             cells.append(text_first if same_cap else (text_first, text_second))
+            if column == "peak_import":
+                red_cells |= {(len(lines), i, j) for j, res in enumerate((first, second)) if _above_cap(res, a.day)}
         lines.append((label, cells))
     fig, _, (ax_numbers, ax_first, ax_second) = _new_figure(12, [0.24 * len(lines), 2.8, 2.8])
-    _day_numbers(ax_numbers, lines, header_rows=2)
+    _day_numbers(ax_numbers, lines, header_rows=2, red_cells=red_cells)
     for i in range(n):   # the colour key: a short bar in the colour of each model above its column
         for j, res in enumerate((first, second)):
             ax_numbers.plot([24 * i + 12 * j + 1.5, 24 * i + 12 * j + 9.5], [1, 1], color=MODEL_COLORS[res.model],
@@ -256,9 +266,8 @@ def plot_days_pair(first: DaysResult, second: DaysResult) -> plt.Figure:
     _week_axis(ax_second, n)
     fig.suptitle(f"{MODEL_NAMES[first.model]} and {MODEL_NAMES[second.model]} · import, load and PV production on "
                  "every day", x=0.01, ha="left", fontweight="bold")
-    model_labels = [f"{MODEL_NAMES[res.model]}: {flow}" for res in (first, second)
-                    for flow in ("import", "export (negative)")]
-    _day_legend(fig, [ax_first, ax_second], ncol=4, first=model_labels)
+    model_labels = [f"{MODEL_NAMES[res.model]}: {NET_IMPORT}" for res in (first, second)]
+    _day_legend(fig, [ax_first, ax_second], ncol=3, first=model_labels)
     return fig
 
 
@@ -266,25 +275,23 @@ def plot_above_cap(results: list[DaysResult], days: list[str]) -> plt.Figure:
     """Several models on the given days: the hours with the import above the cap (top) and the peak import above the
     cap (bottom), one bar per model and day. The peak above the cap is the day's peak import minus that day's cap,
     zero when the import stays within it; the cap changes from day to day, so this difference is what compares. The
-    table on top sums up the days shown, with the community cost (the members' local costs plus the grid bill). A
-    model without a solution on a day, or not run that day, has no bar there but a note, and its numbers in the table
-    say how many days they cover. The figure is made for a presentation, so unlike the report figures its title gives
-    the finding, from the DSO's side (hours above the cap) and the community's (cost): among the models solved on
-    every day shown, the one with the fewest hours above the cap against the first model (e.g. no contract)."""
+    table on top sums up the days shown, with the members worse off than with no contract on at least one day
+    (DaysResult.worse_off_than_R). A model within the cap all day has a tick in its colour in place of the bar,
+    a model without a solution an x, a day not run a note, and its numbers in the table say how many days were
+    solved. The figure is made for a presentation, so unlike the report figures its title gives the finding."""
     tables = [res.table.reindex(days) for res in results]   # a day not run is a row of NaN
     hours = [t["hours_above_cap"] for t in tables]
     peak_above = [(t["peak_import"] - t["cap_kW"]).clip(lower=0) for t in tables]
-    cost = [t["total_cost"] for t in tables]
     rows = []
-    for res, h, p, c in zip(results, hours, peak_above, cost):
+    for res, h, p in zip(results, hours, peak_above):
         solved = h.notna().sum()
-        covered = "" if solved == len(days) else f" ({solved} of {len(days)} days)"
-        rows.append([MODEL_NAMES[res.model], f"{h.sum():.0f}{covered}", f"{p.max():.1f}{covered}",
-                     f"{c.sum():.0f}{covered}"])
+        covered = "" if solved == len(days) else f" ({solved} of {len(days)} days solved)"
+        worse = "-" if res.model == "R" else f"{len(res.worse_off_than_R)} of {res.n_members}{covered}"
+        rows.append([MODEL_NAMES[res.model], f"{h.sum():.0f}{covered}", f"{p.max():.1f}{covered}", worse])
     period = "a week" if len(days) == 7 else f"over {len(days)} days"
     fig, table_ax, (ax_hours, ax_peak) = _new_figure(12, [2.4, 2.4], table_rows=len(results))
     _table(table_ax, ["Model", f"Hours above the cap\n({period})", "Highest peak above\nthe cap (kW)",
-                      f"Community cost\n(DKK, {period})"], rows, [res.model for res in results])
+                      "Members worse off than with\nno contract on any day"], rows, [res.model for res in results])
 
     x = np.arange(len(days))
     width = 0.8 / len(results)
@@ -294,11 +301,22 @@ def plot_above_cap(results: list[DaysResult], days: list[str]) -> plt.Figure:
                      label=MODEL_NAMES[res.model])
         ax_peak.bar(x + offset, p, width=width, color=MODEL_COLORS[res.model], edgecolor="white", linewidth=1)
         for i, day in enumerate(days):
-            if np.isnan(h[day]):   # the note in place of the missing bar
-                note = "no solution" if day in res.table.index else "not run"
-                for ax in (ax_hours, ax_peak):
-                    ax.text(x[i] + offset, 0.03, note, transform=ax.get_xaxis_transform(), rotation=90,
+            if h[day] > 0:
+                continue
+            for ax in (ax_hours, ax_peak):   # in place of the bar: a tick, an x or a note
+                if h[day] == 0:   # within the cap all day
+                    ax.plot(x[i] + offset, 0.06, marker=CHECK_MARK, ms=8, color=MODEL_COLORS[res.model],
+                            transform=ax.get_xaxis_transform(), clip_on=False)
+                elif day in res.table.index:   # solved without a solution
+                    ax.plot(x[i] + offset, 0.06, marker="x", ms=7, mew=2, color=MODEL_COLORS[res.model],
+                            transform=ax.get_xaxis_transform(), clip_on=False)
+                else:
+                    ax.text(x[i] + offset, 0.03, "not run", transform=ax.get_xaxis_transform(), rotation=90,
                             ha="center", va="bottom", fontsize=7, color=INK_3)
+    if any((h == 0).any() for h in hours):
+        ax_hours.plot([], [], ls="none", marker=CHECK_MARK, ms=8, color=INK_2, label=WITHIN_CAP)
+    if any(h.isna().any() and set(h.index[h.isna()]) & set(res.table.index) for res, h in zip(results, hours)):
+        ax_hours.plot([], [], "x", ms=7, mew=2, color=INK_2, label=NO_SOLUTION)
     for ax in (ax_hours, ax_peak):
         ax.grid(axis="x", visible=False)   # a vertical line would cut through the bars of a day
     ax_hours.set_ylabel("Hours above the cap")
@@ -306,32 +324,22 @@ def plot_above_cap(results: list[DaysResult], days: list[str]) -> plt.Figure:
     weekday = {d.day: d.weekday for res in results for d in res.days}
     ax_peak.set_xticks(x, [weekday[day] for day in days])
     ax_hours.tick_params(labelbottom=False)
-    # The finding: the title compares the model with the fewest hours above the cap with the first model; the line
-    # under it gives the numbers, for the DSO and for the community
-    solved_every_day = [k for k in range(1, len(results)) if hours[k].notna().all()] or range(1, len(results))
-    best = min(solved_every_day, key=lambda k: hours[k].sum())
-    hours_first, hours_best = hours[0].sum(), hours[best].sum()
-    cost_first, cost_best = cost[0].sum(), cost[best].sum()
-    fewer, cheaper = hours_best < hours_first, cost_best < cost_first
-    title = fig.suptitle(f"{MODEL_NAMES[results[best].model]}: {'fewer' if fewer else 'more'} hours above the cap "
-                         f"{'and' if fewer == cheaper else 'but'} a {'lower' if cheaper else 'higher'} community cost "
-                         f"than {MODEL_NAMES[results[0].model].lower()}", ha="left", fontweight="bold")
-    table_ax.set_title(f"DSO: {hours_first:.0f} → {hours_best:.0f} hours above the cap {period}      "
-                       f"Community: {cost_first:.0f} → {cost_best:.0f} DKK {period} "
-                       f"({(cost_best - cost_first) / cost_first:+.0%})", loc="left", color=INK_2, fontsize=10)
-    fig.legend(loc="outside lower center", ncol=len(results))
-    fig.draw_without_rendering()   # places the panels, so the title can start where the table and the line under it do
-    title.set_x(table_ax.get_position().x0)
+    fig.suptitle("DSO benefits from central control but individuals can't be guaranteed to achieve better outcomes",
+                 x=0.01, ha="left", fontweight="bold")
+    handles, labels = ax_hours.get_legend_handles_labels()
+    order = sorted(range(len(labels)), key=lambda k: labels[k] in (WITHIN_CAP, NO_SOLUTION))   # models, then marks
+    fig.legend([handles[k] for k in order], [labels[k] for k in order], loc="outside lower center",
+               ncol=3)   # the plain model names are long: three per row
     return fig
 
 
 def _day_flows(ax, res: DaysResult, days: list, reference_label: str | None, status_on_top: bool = False,
                load_and_pv: bool = False) -> None:
-    """The import and export of one model at the DSO meter on the given days (SavedDay), side by side, against each
-    day's cap, with the reference model's import in grey (none when reference_label is None) and the import above the
-    cap in red. With load_and_pv, also the load (grey line) and PV production (grey area) of all members together. A
-    day without a solution shows its status; with status_on_top, a solve stopped at the time limit writes its status
-    at the top."""
+    """The import of one model at the DSO meter (an export as a negative import) on the given days (SavedDay), side by
+    side, against each day's cap, with the reference model's import in grey (none when reference_label is None) and
+    the import above the cap in red. With load_and_pv, also the load (grey line) and PV production (grey area) of all
+    members together. A day without a solution shows its status; with status_on_top, a solve stopped at the time
+    limit writes its status at the top."""
     color = MODEL_COLORS[res.model]
     cap_label = "Feeder cap (no contract: not priced)" if res.model == "R" else "Cap"
     for i, d in enumerate(days):
@@ -354,9 +362,8 @@ def _day_flows(ax, res: DaysResult, days: list, reference_label: str | None, sta
         if reference_label is not None and d.reference_import is not None:   # on top and dashed: visible where equal
             ax.stairs(d.reference_import, edges, baseline=None, color=REFERENCE_GREY, ls="--", lw=1.5, zorder=3,
                       label=reference_label)
-        ax.stairs(imports, edges, baseline=None, color=color, lw=2.0, label=f"{MODEL_NAMES[res.model]}: import")
-        ax.stairs(-exports, edges, baseline=None, color=color, lw=1.5,
-                  label=f"{MODEL_NAMES[res.model]}: export (negative)")
+        ax.stairs(imports - exports, edges, baseline=None, color=color, lw=2.0,
+                  label=f"{MODEL_NAMES[res.model]}: {NET_IMPORT}")
         ax.stairs(cap, edges, baseline=None, color=INK, ls=(0, (4, 3)), lw=1.2, label=cap_label)
     for i in range(1, len(days)):
         ax.axvline(24 * i - 0.5, color=INK_3, lw=0.8)   # midnight between two days
@@ -384,10 +391,11 @@ def _day_legend(fig, axes: list, ncol: int, first: list[str] = ()) -> None:
     fig.legend([unique[label] for label in labels], labels, loc="outside lower center", ncol=ncol)
 
 
-def _day_numbers(ax, lines: list, header_rows: int = 1) -> None:
+def _day_numbers(ax, lines: list, header_rows: int = 1, red_cells: set = frozenset()) -> None:
     """The table above the days: one row per quantity, given as (row label, one cell per day). A cell is one text,
     centred above the day, or a tuple with one text per model, which splits the day into that many columns. The first
-    header_rows rows are headers (the days), in bold and without shading."""
+    header_rows rows are headers (the days), in bold and without shading. The cells in red_cells, given as (row, day,
+    model column), are shaded light red, as the import above the cap in the panels."""
     for row, (_, cells) in enumerate(lines):
         if row >= header_rows:   # shaded rows with a white gap between them, as in _table
             ax.axhspan(row - 0.45, row + 0.45, color=ROW_SHADE, lw=0)
@@ -395,6 +403,9 @@ def _day_numbers(ax, lines: list, header_rows: int = 1) -> None:
             texts = cell if isinstance(cell, tuple) else (cell,)
             width = 24 / len(texts)
             for j, text in enumerate(texts):
+                if (row, i, j) in red_cells:
+                    ax.bar(24 * i - 0.5 + width * (j + 0.5), 0.9, bottom=row - 0.45, width=width, color=EXCEED_COLOR,
+                           alpha=0.25, lw=0)
                 ax.text(24 * i - 0.5 + width * (j + 0.5), row, text, ha="center", va="center", fontsize=8.5,
                         color=INK_2 if row < header_rows else INK, weight="bold" if row < header_rows else "normal")
                 if j > 0:   # the white gap between the columns of two models
@@ -406,6 +417,11 @@ def _day_numbers(ax, lines: list, header_rows: int = 1) -> None:
     ax.grid(visible=False)
     ax.spines[:].set_visible(False)
     ax.tick_params(left=False, bottom=False, labelbottom=False)
+
+
+def _above_cap(res: DaysResult, day: str) -> bool:
+    """Whether the model's peak import on that day is above the day's cap (False without a solution)."""
+    return bool(res.table.loc[day, "peak_import"] > res.table.loc[day, "cap_kW"] + CAP_TOL_KW)
 
 
 def _number_text(value: float, decimals: int) -> str:

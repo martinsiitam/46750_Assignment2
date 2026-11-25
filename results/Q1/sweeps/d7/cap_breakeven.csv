@@ -1,0 +1,5 @@
+model,event,value,lower,upper,direction
+I,value_vs_R = 0 (signing pays),0.9700851669019445,0.9,1.0,starts paying
+I,meets the cap,,0.9,1.0,starts
+C,value_vs_R = 0 (signing pays),,,,always
+C,meets the cap,,0.8,0.82,starts

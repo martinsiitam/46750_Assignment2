@@ -22,8 +22,7 @@
                                                          two models on every day saved for both, one under the other
     python main.py --days_above_cap question1_base question1_individual question2_dp question2_dp_bb
                                                          hours and peak import above the cap of several models on
-                                                         every saved day, as bars; the first model is the one the
-                                                         others are compared with in the title
+                                                         every saved day, as bars
 
 Options: --visuals saves the figures (and shows them in an interactive terminal; --no-show never shows them),
 --day d1..d7 picks another day, --members prints every member's data, --demo runs the scenario demo (Question 3).
@@ -283,9 +282,6 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.days_above_cap:
-        if len(args.days_above_cap) < 2:
-            parser.error("--days_above_cap needs at least two models (the first is the one the others are compared "
-                         "with)")
         return run_days_above_cap(args.days_above_cap, args.community, not args.no_show and sys.stdin.isatty())
 
     if args.compare_with and not args.days_comparison:

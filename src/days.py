@@ -10,6 +10,9 @@ The numbers are those of the table in the imports_vs_cap figure:
     total_cost       the community cost: the members' local costs plus the grid bill
 The cap is set per day (from that day's import with no contract), so it is listed for every day.
 
+DaysResult.worse_off_than_R lists the members whose daily cost (members.csv total_cost, or cost_after_fee for
+DP^BB,IR-fee) is above their cost with no contract (model R on the same day) on at least one solved day.
+
 A Question 2 model without a solution on a day keeps only its status. For DP^BB,IR the prices closest to individual
 rationality are saved like a result, but they are not the model's solution, so here they count as no solution too
 (main.py draws no figures for them either).
@@ -23,6 +26,7 @@ import numpy as np
 import pandas as pd
 
 from src.data_loader import DAYS
+from src.models.config import IR_TOL
 from src.models.pricing import PRICING_CONFIGS, TIME_LIMIT
 from src.scenario_generation import load_json
 
@@ -37,7 +41,8 @@ class SavedDay:
     price: np.ndarray                     # the day-ahead price of every hour (DKK/kWh), from weekly_profiles.json
     hourly: pd.DataFrame | None           # hourly.csv of the model, plus the load and PV of all members together
                                           # (from member_hourly.csv); None when the model has no solution that day
-    reference_import: pd.Series | None    # the reference model's import in every hour, when it is saved for that day
+    reference_import: pd.Series | None    # the reference model's import minus its export in every hour, when it is
+                                          # saved for that day
     status: str                           # how the solve ended ("optimal", "time limit", ...); "" for Question 1
 
 
@@ -48,6 +53,8 @@ class DaysResult:
     days: list[SavedDay]    # the saved days, in the order of the week
     missing: list[str]      # the days without a folder yet
     table: pd.DataFrame     # one row per saved day: weekday, status (Question 2) and DAY_METRICS
+    worse_off_than_R: set[str]   # members worse off than with no contract on at least one solved day
+    n_members: int               # members in the community (0 when no day is solved)
 
     def save(self, folder: Path) -> list[Path]:
         folder.mkdir(parents=True, exist_ok=True)
@@ -81,6 +88,7 @@ def load_days(results_dir: Path, question: str, model: str, community: str = "ba
     reference = None if model == "R" else ("R" if question == "Q1" else "C")
     week = load_json("weekly_profiles.json")["days"]
     days, missing, rows = [], [], []
+    worse_off_than_R, n_members = set(), 0
     for day in DAYS:
         day_folder = day if community == "base" else f"{community}_{day}"
         folder = results_dir / question / model / day_folder
@@ -95,8 +103,8 @@ def load_days(results_dir: Path, question: str, model: str, community: str = "ba
             hourly = pd.read_csv(folder / "hourly.csv", index_col=0).join(load_and_pv)
         reference_import = None   # the reference models (R and C) are both Question 1 models
         if reference is not None and (results_dir / "Q1" / reference / day_folder / "hourly.csv").exists():
-            reference_import = pd.read_csv(results_dir / "Q1" / reference / day_folder / "hourly.csv",
-                                           index_col=0)["import"]
+            reference_hourly = pd.read_csv(results_dir / "Q1" / reference / day_folder / "hourly.csv", index_col=0)
+            reference_import = reference_hourly["import"] - reference_hourly["export"]
         weekday = week[day]["name"].split(" (")[0]
         status = _status_text(s) if "status" in s else ""
         days.append(SavedDay(day, weekday, np.array(week[day]["energy_price_DKK_per_kWh"]), hourly, reference_import,
@@ -108,13 +116,20 @@ def load_days(results_dir: Path, question: str, model: str, community: str = "ba
         row["cap_kW"] = s.get("cap_kW", np.nan)
         if solved:
             row |= {metric: s[metric] for metric in DAY_METRICS[1:5]}
-            row["members_cost"] = pd.read_csv(folder / "members.csv")["total_cost"].sum()
+            members = pd.read_csv(folder / "members.csv", index_col="member")
+            row["members_cost"] = members["total_cost"].sum()
             row["manager_budget"] = s.get("manager_budget", np.nan)
             row["total_cost"] = s["total_cost"]
+            member_cost = members.get("cost_after_fee", members["total_cost"])   # DP^BB,IR-fee: with its fees
+            n_members = len(member_cost)
+            no_contract = results_dir / "Q1" / "R" / day_folder / "members.csv"
+            if name != "R" and no_contract.exists():   # the two costs are matched by member name
+                cost_R = pd.read_csv(no_contract, index_col="member")["total_cost"]
+                worse_off_than_R |= set(member_cost.index[(member_cost - cost_R) > IR_TOL])
         rows.append(row)
     table = pd.DataFrame(rows, columns=["day", "weekday"] + (["status"] if question == "Q2" else [])
                          + list(DAY_METRICS)).set_index("day")
-    return DaysResult(name, reference, days, missing, table)
+    return DaysResult(name, reference, days, missing, table, worse_off_than_R, n_members)
 
 
 def print_days(res: DaysResult) -> None:
