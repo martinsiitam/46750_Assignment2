@@ -6,9 +6,10 @@
     member_costs     every member's daily cost under R, I and C
     sweep            total cost (and, for the cap and the penalty, the DSO metrics) of R, I and C along a contract term
     member_benefits  every member's benefit against R under C and the dynamic-pricing steps (Question 2)
+    member_savings   every member's saving against a chosen baseline model under other models, on one saved day
     pricing_sweep    total cost and members not worse off than R, for C and the pricing steps along the cap
     days             one model on every saved day: the numbers of imports_vs_cap, import against the cap and the price
-    days_pair        two models on every saved day: the same table with a column per model, one panel per model
+    days_models      two or more models on every saved day: the same table with a column per model, a panel per model
     above_cap        several models on every saved day: the hours and the peak import above the cap, as bars
 
 Every figure has a neutral title that says what is shown; the finding belongs in the report's caption. Where it
@@ -22,6 +23,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 
 from src.compare import ASSET_CLASSES, CompareResult, asset_class
 from src.days import DaysResult
@@ -228,46 +230,50 @@ def plot_days(res: DaysResult) -> plt.Figure:
     return fig
 
 
-def plot_days_pair(first: DaysResult, second: DaysResult) -> plt.Figure:
-    """Two models on every day saved for both, as in plot_days but without the price: one table with two columns under
-    every day (first model left, second right; the cap, the same for both, spans the two), then one panel per model
-    with its import at the DSO meter (an export as a negative import) against the cap, and the load and PV of all
-    members together under that model. Both panels have the same scale. The table also gives the community cost, and
-    a peak import above the cap is shaded light red. The coloured bar above each column of the table is the colour of
-    the model in its panel. A solve stopped at the time limit says so at the top of its day."""
-    saved_second = {d.day: d for d in second.days}
-    pairs = [(d, saved_second[d.day]) for d in first.days if d.day in saved_second]
-    days_first, days_second = [a for a, _ in pairs], [b for _, b in pairs]
-    n = len(pairs)
-    lines = [("", [f"{a.weekday} ({a.day})" for a in days_first]), ("", [("", "")] * n)]   # days, colour key
+def plot_days_models(results: list[DaysResult]) -> plt.Figure:
+    """Two or more models on every day saved for all of them, as in plot_days but without the price: one table with a
+    column per model under every day (in the order given; the cap, the same for all, spans the columns), then one
+    panel per model with its import at the DSO meter (an export as a negative import) against the cap, and the load
+    and PV of all members together under that model. All panels have the same scale. The table also gives the
+    community cost (no decimals with more than two models, for room), and a peak import above the cap is shaded light
+    red. The coloured bar above each column of the table is the colour of the model in its panel. A solve stopped at
+    the time limit says so at the top of its day."""
+    shared = [d.day for d in results[0].days if all(d.day in res.table.index for res in results[1:])]
+    days = [[d for d in res.days if d.day in shared] for res in results]   # the shared days of every model
+    n, k = len(shared), len(results)
+    lines = [("", [f"{d.weekday} ({d.day})" for d in days[0]]), ("", [("",) * k] * n)]   # days, colour key
     red_cells = set()   # the peak imports above the cap
-    for column, label, decimals in DAY_ROWS + (("total_cost", "Community cost (DKK)", 2),):
+    cost_decimals = 2 if k == 2 else 0
+    for column, label, decimals in DAY_ROWS + (("total_cost", "Community cost (DKK)", cost_decimals),):
         cells = []
-        for i, (a, b) in enumerate(pairs):
-            text_first = _number_text(first.table.loc[a.day, column], decimals)
-            text_second = _number_text(second.table.loc[b.day, column], decimals)
-            same_cap = column == "cap_kW" and text_first == text_second
-            cells.append(text_first if same_cap else (text_first, text_second))
+        for i, day in enumerate(shared):
+            texts = tuple(_number_text(res.table.loc[day, column], decimals) for res in results)
+            same_cap = column == "cap_kW" and len(set(texts)) == 1
+            cells.append(texts[0] if same_cap else texts)
             if column == "peak_import":
-                red_cells |= {(len(lines), i, j) for j, res in enumerate((first, second)) if _above_cap(res, a.day)}
+                red_cells |= {(len(lines), i, j) for j, res in enumerate(results) if _above_cap(res, day)}
         lines.append((label, cells))
-    fig, _, (ax_numbers, ax_first, ax_second) = _new_figure(12, [0.24 * len(lines), 2.8, 2.8])
+    fig, _, (ax_numbers, *axes) = _new_figure(12, [0.24 * len(lines)] + [2.8 if k == 2 else 2.2] * k)
     _day_numbers(ax_numbers, lines, header_rows=2, red_cells=red_cells)
+    width = 24 / k
     for i in range(n):   # the colour key: a short bar in the colour of each model above its column
-        for j, res in enumerate((first, second)):
-            ax_numbers.plot([24 * i + 12 * j + 1.5, 24 * i + 12 * j + 9.5], [1, 1], color=MODEL_COLORS[res.model],
-                            lw=3, solid_capstyle="butt")
+        for j, res in enumerate(results):
+            ax_numbers.plot([24 * i - 0.5 + width * j + 2, 24 * i - 0.5 + width * (j + 1) - 2], [1, 1],
+                            color=MODEL_COLORS[res.model], lw=3, solid_capstyle="butt")
 
-    ax_second.sharey(ax_first)
-    for ax, res, days in ((ax_first, first, days_first), (ax_second, second, days_second)):
-        _day_flows(ax, res, days, reference_label=None, status_on_top=True, load_and_pv=True)
+    for ax in axes[1:]:
+        ax.sharey(axes[0])
+    for ax, res, model_days in zip(axes, results, days):
+        _day_flows(ax, res, model_days, reference_label=None, status_on_top=True, load_and_pv=True, cap_label="Cap")
         ax.set_title(MODEL_NAMES[res.model], loc="left", color=INK_2)
-    ax_first.tick_params(labelbottom=False)
-    _week_axis(ax_second, n)
-    fig.suptitle(f"{MODEL_NAMES[first.model]} and {MODEL_NAMES[second.model]} · import, load and PV production on "
-                 "every day", x=0.01, ha="left", fontweight="bold")
-    model_labels = [f"{MODEL_NAMES[res.model]}: {NET_IMPORT}" for res in (first, second)]
-    _day_legend(fig, [ax_first, ax_second], ncol=3, first=model_labels)
+    for ax in axes[:-1]:
+        ax.tick_params(labelbottom=False)
+    _week_axis(axes[-1], n)
+    names = [MODEL_NAMES[res.model] for res in results]
+    fig.suptitle(f"{', '.join(names[:-1])} and {names[-1]} · import, load and PV production on every day", x=0.01,
+                 ha="left", fontweight="bold")
+    model_labels = [f"{name}: {NET_IMPORT}" for name in names]
+    _day_legend(fig, axes, ncol=3, first=model_labels)
     return fig
 
 
@@ -334,14 +340,16 @@ def plot_above_cap(results: list[DaysResult], days: list[str]) -> plt.Figure:
 
 
 def _day_flows(ax, res: DaysResult, days: list, reference_label: str | None, status_on_top: bool = False,
-               load_and_pv: bool = False) -> None:
+               load_and_pv: bool = False, cap_label: str | None = None) -> None:
     """The import of one model at the DSO meter (an export as a negative import) on the given days (SavedDay), side by
     side, against each day's cap, with the reference model's import in grey (none when reference_label is None) and
     the import above the cap in red. With load_and_pv, also the load (grey line) and PV production (grey area) of all
     members together. A day without a solution shows its status; with status_on_top, a solve stopped at the time
-    limit writes its status at the top."""
+    limit writes its status at the top. cap_label replaces the cap's own label (which says when the cap is not
+    priced), so that several models in one figure share one legend entry for it."""
     color = MODEL_COLORS[res.model]
-    cap_label = "Feeder cap (no contract: not priced)" if res.model == "R" else "Cap"
+    if cap_label is None:
+        cap_label = "Feeder cap (no contract: not priced)" if res.model == "R" else "Cap"
     for i, d in enumerate(days):
         edges = 24 * i + np.arange(25) - 0.5   # the hours of day i on the week axis
         if d.hourly is None:
@@ -609,6 +617,35 @@ def plot_member_benefits(res: PricingComparison) -> plt.Figure:
     _member_axis(ax, m, order)
     ax.set_ylabel("Benefit against no contract (DKK/day)")
     fig.suptitle("Benefit of every member against no contract", x=0.01, ha="left", fontweight="bold")
+    fig.legend(loc="outside lower center", ncol=2)
+    return fig
+
+
+def plot_member_savings(baseline: str, base: pd.DataFrame, models: dict[str, pd.DataFrame | None],
+                        day: str) -> plt.Figure:
+    """Every member's daily saving against the baseline model under each of the other models, on one day: its cost
+    under the baseline minus its cost under the model ("cost" of load_members: after the fee for DP^BB,IR-fee), so a
+    bar above zero is a member better off. The table on top counts the members worse off and sums the savings; a
+    model without a solution that day has no bars and says so in the table."""
+    order = _member_order(base)
+    savings = {name: (base["cost"] - m["cost"]).loc[order] for name, m in models.items() if m is not None}
+    rows = [[MODEL_NAMES[name], NO_SOLUTION, "-"] if name not in savings else
+            [MODEL_NAMES[name], f"{int((savings[name] < -IR_TOL).sum())} of {len(order)}", _dkk(savings[name].sum())]
+            for name in models]
+    against = MODEL_NAMES[baseline].lower()
+    fig, table_ax, (ax,) = _new_figure(12, [3.8], table_rows=len(models))
+    _table(table_ax, ["Model", f"Members worse off than\n{against}", "Saving of all\nmembers (DKK)"], rows,
+           list(models))
+
+    x = np.arange(len(order))
+    width = 0.8 / len(savings)
+    for k, (name, saving) in enumerate(savings.items()):
+        ax.bar(x + (k - (len(savings) - 1) / 2) * width, saving, width=width, color=MODEL_COLORS[name],
+               edgecolor="white", linewidth=1, label=MODEL_NAMES[name])
+    ax.axhline(0, color=INK_3, lw=0.8)
+    _member_axis(ax, base, order)
+    ax.set_ylabel(f"Saving against {against}\n(DKK/day)")
+    fig.suptitle(f"Every member's saving against {against} on day {day[1:]}", x=0.01, ha="left", fontweight="bold")
     fig.legend(loc="outside lower center", ncol=2)
     return fig
 

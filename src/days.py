@@ -3,6 +3,7 @@
     load_days        the saved results of one model, for every day that has a folder results/<question>/<model>/<day>/
     print_days       the numbers of every day in the console
     DaysResult.save  the same numbers in summary.csv, one row per day
+    load_members     every member's daily cost under one model on one day (for the member_savings figure)
 
 The numbers are those of the table in the imports_vs_cap figure:
     members_cost     every member's local cost plus what it pays (its own grid bill, or the manager)
@@ -82,9 +83,30 @@ def _status_text(summary: pd.Series) -> str:
     return f"{status}, gap {summary['mip_gap']:.0%}" if status == TIME_LIMIT else status
 
 
+def model_symbol(question: str, model: str) -> str:
+    """The model's symbol in the CSV files and in MODEL_NAMES, e.g. ("Q2", "DP_BB") -> "DP^BB"."""
+    return PRICING_CONFIGS[model].name if question == "Q2" else model
+
+
+def _solved(folder: Path, summary: pd.Series) -> bool:
+    """Whether the model has a solution saved in the folder ("solution" in summary.csv: DP^BB,IR closest to IR)."""
+    return (folder / "hourly.csv").exists() and "solution" not in summary
+
+
+def load_members(results_dir: Path, question: str, model: str, day_folder: str) -> pd.DataFrame | None:
+    """members.csv of one model on one day, with "cost" each member's daily cost (cost_after_fee for DP^BB,IR-fee);
+    None when the model has no solution saved for that day."""
+    folder = results_dir / question / model / day_folder
+    if not (folder / "summary.csv").exists() or not _solved(folder, _read_summary(folder / "summary.csv")):
+        return None
+    members = pd.read_csv(folder / "members.csv", index_col="member")
+    members["cost"] = members.get("cost_after_fee", members["total_cost"])   # DP^BB,IR-fee: with its fees
+    return members
+
+
 def load_days(results_dir: Path, question: str, model: str, community: str = "base") -> DaysResult:
     """Read the saved results of one model ("R", "I", "C", "DP", "DP_BB", ...) of one question ("Q1" or "Q2")."""
-    name = PRICING_CONFIGS[model].name if question == "Q2" else model
+    name = model_symbol(question, model)
     reference = None if model == "R" else ("R" if question == "Q1" else "C")
     week = load_json("weekly_profiles.json")["days"]
     days, missing, rows = [], [], []
@@ -96,7 +118,7 @@ def load_days(results_dir: Path, question: str, model: str, community: str = "ba
             missing.append(day)
             continue
         s = _read_summary(folder / "summary.csv")
-        solved = (folder / "hourly.csv").exists() and "solution" not in s   # "solution": DP^BB,IR closest to IR
+        solved = _solved(folder, s)
         hourly = None
         if solved:
             load_and_pv = pd.read_csv(folder / "member_hourly.csv").groupby("hour")[["load", "pv"]].sum()
@@ -116,16 +138,14 @@ def load_days(results_dir: Path, question: str, model: str, community: str = "ba
         row["cap_kW"] = s.get("cap_kW", np.nan)
         if solved:
             row |= {metric: s[metric] for metric in DAY_METRICS[1:5]}
-            members = pd.read_csv(folder / "members.csv", index_col="member")
+            members = load_members(results_dir, question, model, day_folder)
             row["members_cost"] = members["total_cost"].sum()
             row["manager_budget"] = s.get("manager_budget", np.nan)
             row["total_cost"] = s["total_cost"]
-            member_cost = members.get("cost_after_fee", members["total_cost"])   # DP^BB,IR-fee: with its fees
-            n_members = len(member_cost)
-            no_contract = results_dir / "Q1" / "R" / day_folder / "members.csv"
-            if name != "R" and no_contract.exists():   # the two costs are matched by member name
-                cost_R = pd.read_csv(no_contract, index_col="member")["total_cost"]
-                worse_off_than_R |= set(member_cost.index[(member_cost - cost_R) > IR_TOL])
+            n_members = len(members)
+            no_contract = load_members(results_dir, "Q1", "R", day_folder)
+            if name != "R" and no_contract is not None:   # the two costs are matched by member name
+                worse_off_than_R |= set(members.index[(members["cost"] - no_contract["cost"]) > IR_TOL])
         rows.append(row)
     table = pd.DataFrame(rows, columns=["day", "weekday"] + (["status"] if question == "Q2" else [])
                          + list(DAY_METRICS)).set_index("day")

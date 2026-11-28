@@ -19,10 +19,15 @@
                                                          one model on every day already solved, read from its CSV
                                                          files (nothing is solved); works with every model above
     python main.py --question question1_community --days_comparison --compare_with question2_dp_bb
-                                                         two models on every day saved for both, one under the other
+                                                         two models on every day saved for both, one under the other;
+                                                         --compare_with takes several models, e.g. R, I and C:
+    python main.py --question question1_base --days_comparison --compare_with question1_individual question1_community
     python main.py --days_above_cap question1_base question1_individual question2_dp question2_dp_bb
                                                          hours and peak import above the cap of several models on
                                                          every saved day, as bars
+    python main.py --member_savings question1_base question1_community question2_dp_bb --day d7
+                                                         every member's saving against the first model under the
+                                                         others, on one saved day
 
 Options: --visuals saves the figures (and shows them in an interactive terminal; --no-show never shows them),
 --day d1..d7 picks another day, --members prints every member's data, --demo runs the scenario demo (Question 3).
@@ -37,8 +42,9 @@ Results are written to results/<question>/<model or experiment>/<day>/, for exam
     Q2/compare/                    summary.csv, members.csv; with --visuals member_benefits.png
     Q2/sweeps/                     cap.csv; with --visuals cap.png
     <question>/<model>/days/       with --days_comparison: summary.csv (one row per day) and imports_vs_cap.png
-    <question>/compare/days/       with --compare_with: <first model>_vs_<second model>.png, e.g. C_vs_DP_BB.png;
+    <question>/compare/days/       with --compare_with: <model>_vs_<model>.png, e.g. C_vs_DP_BB.png, R_vs_I_vs_C.png;
                                    with --days_above_cap: above_cap.png
+    <question>/compare/<day>/      with --member_savings: member_savings_vs_<baseline>.png
 The day folder is d1 ... d7; for a community other than the base one it is <community>_<day>.
 """
 from __future__ import annotations
@@ -51,13 +57,13 @@ from pathlib import Path
 
 from src.compare import print_compare, run_compare
 from src.data_loader import DAYS, list_communities, load_community
-from src.days import load_days, print_days
+from src.days import load_days, load_members, model_symbol, print_days
 from src.experiments import SWEEPS, run_sweep
 from src.models.dispatch import solve
 from src.models.pricing import PRICING_CONFIGS, TIME_LIMIT_S, ModelNotSolved, save_no_solution, solve_pricing
-from src.plotting import (plot_above_cap, plot_days, plot_days_pair, plot_imports_vs_cap, plot_member_benefits,
-                          plot_member_costs, plot_members, plot_prices, plot_pricing_cap_sweep, plot_sweep,
-                          save_figures)
+from src.plotting import (plot_above_cap, plot_days, plot_days_models, plot_imports_vs_cap, plot_member_benefits,
+                          plot_member_costs, plot_member_savings, plot_members, plot_prices, plot_pricing_cap_sweep,
+                          plot_sweep, save_figures)
 from src.q2_analysis import (print_pricing_cap_sweep, print_pricing_comparison, run_pricing_cap_sweep,
                              run_pricing_comparison)
 from src.results import print_result, print_sweep
@@ -198,22 +204,22 @@ def run_days_comparison(question: str, community: str, show: bool) -> int:
     return 0
 
 
-def run_days_pair(question: str, other_question: str, community: str, show: bool) -> int:
-    """Two models on every day saved for both, read from their CSV files: the first model's panel on top. The figure
-    goes to results/<Q>/compare/days/<first model>_vs_<second model>.png, with Q2 if either model is a Q2 model."""
-    (q_first, first_model), (q_second, second_model) = question_and_model(question), question_and_model(other_question)
-    first = load_days(RESULTS_DIR, q_first, first_model, community)
-    second = load_days(RESULTS_DIR, q_second, second_model, community)
-    shared = [d.day for d in first.days if d.day in {e.day for e in second.days}]
+def run_days_models(questions: list[str], community: str, show: bool) -> int:
+    """Two or more models on every day saved for all of them, read from their CSV files, the first model's panel on
+    top. The figure goes to results/<Q>/compare/days/<model>_vs_<model>....png, with Q2 if any model is a Q2 model."""
+    models = [question_and_model(question) for question in questions]
+    results = [load_days(RESULTS_DIR, q, model, community) for q, model in models]
+    shared = [d.day for d in results[0].days if all(d.day in res.table.index for res in results[1:])]
     if not shared:
-        print(f"\nNo day is saved for both {question} and {other_question} yet.")
+        print(f"\nNo day is saved for all of {', '.join(questions)} yet.")
         return 1
-    print_days(first)
-    print_days(second)
-    print(f"\nDays shown (saved for both): {', '.join(shared)}")
-    q = "Q2" if "Q2" in (q_first, q_second) else "Q1"
+    for res in results:
+        print_days(res)
+    print(f"\nDays shown (saved for all): {', '.join(shared)}")
+    q = "Q2" if any(q == "Q2" for q, _ in models) else "Q1"
     folder = RESULTS_DIR / q / "compare" / ("days" if community == "base" else f"{community}_days")
-    paths = save_figures({folder / f"{first_model}_vs_{second_model}.png": plot_days_pair(first, second)}, show)
+    name = "_vs_".join(model for _, model in models)
+    paths = save_figures({folder / f"{name}.png": plot_days_models(results)}, show)
     report_saved(paths, folder)
     return 0
 
@@ -233,6 +239,24 @@ def run_days_above_cap(questions: list[str], community: str, show: bool) -> int:
     q = "Q2" if any(q == "Q2" for q, _ in models) else "Q1"
     folder = RESULTS_DIR / q / "compare" / ("days" if community == "base" else f"{community}_days")
     paths = save_figures({folder / "above_cap.png": plot_above_cap(results, days)}, show)
+    report_saved(paths, folder)
+    return 0
+
+
+def run_member_savings(questions: list[str], day_folder: str, show: bool) -> int:
+    """Every member's saving against the first model (the baseline) under each of the other models, on one day, read
+    from the saved members.csv files. The figure goes to results/<Q>/compare/<day>/member_savings_vs_<baseline>.png,
+    with Q2 if any model is a Q2 model."""
+    (q_base, base_model), *others = [question_and_model(question) for question in questions]
+    base = load_members(RESULTS_DIR, q_base, base_model, day_folder)
+    models = {model_symbol(q, model): load_members(RESULTS_DIR, q, model, day_folder) for q, model in others}
+    if base is None or all(m is None for m in models.values()):
+        print(f"\nNo solution is saved for {day_folder} for {questions[0]} or for any of the other models.")
+        return 1
+    q = "Q2" if any(q == "Q2" for q, _ in [(q_base, base_model)] + others) else "Q1"
+    folder = RESULTS_DIR / q / "compare" / day_folder
+    figure = plot_member_savings(model_symbol(q_base, base_model), base, models, day_folder.split("_")[-1])
+    paths = save_figures({folder / f"member_savings_vs_{base_model}.png": figure}, show)
     report_saved(paths, folder)
     return 0
 
@@ -274,15 +298,23 @@ def main() -> int:
     parser.add_argument("--no-show", action="store_true", help="with --visuals: save the figures without showing them")
     parser.add_argument("--days_comparison", action="store_true",
                         help="with the --question of one model: every saved day of it, read from the CSV files")
-    parser.add_argument("--compare_with", choices=list(Q1_MODELS) + list(Q2_MODELS),
-                        help="with --days_comparison: a second model, drawn under the first one")
+    parser.add_argument("--compare_with", nargs="+", choices=list(Q1_MODELS) + list(Q2_MODELS), metavar="QUESTION",
+                        help="with --days_comparison: one or more other models, drawn under the first one")
     parser.add_argument("--days_above_cap", nargs="+", choices=list(Q1_MODELS) + list(Q2_MODELS), metavar="QUESTION",
                         help="the questions of several models: their hours and peak import above the cap on every "
                              "saved day, read from the CSV files")
+    parser.add_argument("--member_savings", nargs="+", choices=list(Q1_MODELS) + list(Q2_MODELS), metavar="QUESTION",
+                        help="a baseline model, then the models compared with it: every member's saving on --day, read "
+                             "from the CSV files")
     args = parser.parse_args()
 
     if args.days_above_cap:
         return run_days_above_cap(args.days_above_cap, args.community, not args.no_show and sys.stdin.isatty())
+    if args.member_savings:
+        if len(args.member_savings) < 2:
+            parser.error("--member_savings needs a baseline model and at least one model to compare with it")
+        day_folder = args.day if args.community == "base" else f"{args.community}_{args.day}"
+        return run_member_savings(args.member_savings, day_folder, not args.no_show and sys.stdin.isatty())
 
     if args.compare_with and not args.days_comparison:
         parser.error("--compare_with is used with --days_comparison")
@@ -291,7 +323,7 @@ def main() -> int:
             parser.error("--days_comparison needs the --question of one model, e.g. --question question1_base")
         show = not args.no_show and sys.stdin.isatty()
         if args.compare_with:
-            return run_days_pair(args.question, args.compare_with, args.community, show)
+            return run_days_models([args.question] + args.compare_with, args.community, show)
         return run_days_comparison(args.question, args.community, show)
 
     community = load_community(args.community, day=args.day)
