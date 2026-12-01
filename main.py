@@ -28,6 +28,9 @@
     python main.py --member_savings question1_base question1_community question2_dp_bb --day d7
                                                          every member's saving against the first model under the
                                                          others, on one saved day
+    python main.py --member_flows question2_dp_bb --day d1
+                                                         every member's import, export, PV production and battery
+                                                         charge and discharge in every hour of one saved day
 
 Options: --visuals saves the figures (and shows them in an interactive terminal; --no-show never shows them),
 --day d1..d7 picks another day, --members prints every member's data, --demo runs the scenario demo (Question 3).
@@ -45,6 +48,7 @@ Results are written to results/<question>/<model or experiment>/<day>/, for exam
     <question>/compare/days/       with --compare_with: <model>_vs_<model>.png, e.g. C_vs_DP_BB.png, R_vs_I_vs_C.png;
                                    with --days_above_cap: above_cap.png
     <question>/compare/<day>/      with --member_savings: member_savings_vs_<baseline>.png
+    <question>/<model>/<day>/      with --member_flows: member_flows.png
 The day folder is d1 ... d7; for a community other than the base one it is <community>_<day>.
 """
 from __future__ import annotations
@@ -57,13 +61,13 @@ from pathlib import Path
 
 from src.compare import print_compare, run_compare
 from src.data_loader import DAYS, list_communities, load_community
-from src.days import load_days, load_members, model_symbol, print_days
+from src.days import load_days, load_member_hourly, load_members, model_symbol, print_days
 from src.experiments import SWEEPS, run_sweep
 from src.models.dispatch import solve
 from src.models.pricing import PRICING_CONFIGS, TIME_LIMIT_S, ModelNotSolved, save_no_solution, solve_pricing
 from src.plotting import (plot_above_cap, plot_days, plot_days_models, plot_imports_vs_cap, plot_member_benefits,
-                          plot_member_costs, plot_member_savings, plot_members, plot_prices, plot_pricing_cap_sweep,
-                          plot_sweep, save_figures)
+                          plot_member_costs, plot_member_flows, plot_member_savings, plot_members, plot_prices,
+                          plot_pricing_cap_sweep, plot_sweep, save_figures)
 from src.q2_analysis import (print_pricing_cap_sweep, print_pricing_comparison, run_pricing_cap_sweep,
                              run_pricing_comparison)
 from src.results import print_result, print_sweep
@@ -261,6 +265,22 @@ def run_member_savings(questions: list[str], day_folder: str, show: bool) -> int
     return 0
 
 
+def run_member_flows(question: str, day_folder: str, show: bool) -> int:
+    """Every member's flows in every hour under one model on one day, read from its saved CSV files. The figure goes
+    to results/<Q>/<model>/<day>/member_flows.png, next to the model's other results of that day."""
+    q, model = question_and_model(question)
+    member_hourly = load_member_hourly(RESULTS_DIR, q, model, day_folder)
+    if member_hourly is None:
+        print(f"\nNo solution is saved for {question} on {day_folder}: run it with --day first.")
+        return 1
+    members = load_members(RESULTS_DIR, q, model, day_folder)
+    folder = RESULTS_DIR / q / model / day_folder
+    figure = plot_member_flows(model_symbol(q, model), members, member_hourly, day_folder.split("_")[-1])
+    paths = save_figures({folder / "member_flows.png": figure}, show)
+    report_saved(paths, folder)
+    return 0
+
+
 def question_and_model(question: str) -> tuple[str, str]:
     """The question folder and the model folder of a model's command, e.g. question2_dp_bb -> ("Q2", "DP_BB")."""
     return ("Q1", Q1_MODELS[question]) if question in Q1_MODELS else ("Q2", Q2_MODELS[question])
@@ -306,6 +326,9 @@ def main() -> int:
     parser.add_argument("--member_savings", nargs="+", choices=list(Q1_MODELS) + list(Q2_MODELS), metavar="QUESTION",
                         help="a baseline model, then the models compared with it: every member's saving on --day, read "
                              "from the CSV files")
+    parser.add_argument("--member_flows", choices=list(Q1_MODELS) + list(Q2_MODELS), metavar="QUESTION",
+                        help="the question of one model: every member's flows in every hour of --day, read from the "
+                             "CSV files")
     args = parser.parse_args()
 
     if args.days_above_cap:
@@ -315,6 +338,9 @@ def main() -> int:
             parser.error("--member_savings needs a baseline model and at least one model to compare with it")
         day_folder = args.day if args.community == "base" else f"{args.community}_{args.day}"
         return run_member_savings(args.member_savings, day_folder, not args.no_show and sys.stdin.isatty())
+    if args.member_flows:
+        day_folder = args.day if args.community == "base" else f"{args.community}_{args.day}"
+        return run_member_flows(args.member_flows, day_folder, not args.no_show and sys.stdin.isatty())
 
     if args.compare_with and not args.days_comparison:
         parser.error("--compare_with is used with --days_comparison")

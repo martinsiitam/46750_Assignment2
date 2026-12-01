@@ -4,6 +4,7 @@
     print_days       the numbers of every day in the console
     DaysResult.save  the same numbers in summary.csv, one row per day
     load_members     every member's daily cost under one model on one day (for the member_savings figure)
+    load_member_hourly  every member's dispatch in every hour under one model on one day (for the member_flows figure)
 
 The numbers are those of the table in the imports_vs_cap figure:
     members_cost     every member's local cost plus what it pays (its own grid bill, or the manager)
@@ -102,6 +103,13 @@ def load_members(results_dir: Path, question: str, model: str, day_folder: str) 
     members = pd.read_csv(folder / "members.csv", index_col="member")
     members["cost"] = members.get("cost_after_fee", members["total_cost"])   # DP^BB,IR-fee: with its fees
     return members
+
+
+def load_member_hourly(results_dir: Path, question: str, model: str, day_folder: str) -> pd.DataFrame | None:
+    """member_hourly.csv of one model on one day; None when the model has no solution saved for that day."""
+    if load_members(results_dir, question, model, day_folder) is None:
+        return None
+    return pd.read_csv(results_dir / question / model / day_folder / "member_hourly.csv")
 
 
 def load_days(results_dir: Path, question: str, model: str, community: str = "base") -> DaysResult:

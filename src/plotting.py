@@ -2,6 +2,8 @@
 
     imports_vs_cap   import at the DSO meter (export as negative import) against the cap, for one model (R, I or C)
     members          every member's daily cost, import and load deviation, for one model (R, I or C)
+    member_flows     every member's import, export, PV production and battery charge and discharge in every hour, for
+                     one model on one saved day (a panel per member)
     prices          C's internal price against the day-ahead price, and the value of the cap in every hour
     member_costs     every member's daily cost under R, I and C
     sweep            total cost (and, for the cap and the penalty, the DSO metrics) of R, I and C along a contract term
@@ -471,6 +473,41 @@ def plot_members(result: DispatchResult) -> plt.Figure:
         ax.tick_params(labelbottom=False)
     fig.suptitle(f"{MODEL_NAMES[result.name]} · cost, {flow} and load deviation of every member", x=0.01, ha="left",
                  fontweight="bold")
+    return fig
+
+
+def plot_member_flows(name: str, members: pd.DataFrame, member_hourly: pd.DataFrame, day: str) -> plt.Figure:
+    """Every member's flows in every hour under one model on one day, one panel per member: a row per disutility
+    slope and a column per asset class (none, PV, battery, PV + battery). What flows into the member is drawn above
+    zero (import, PV production, battery discharge) and what flows out below zero (export, battery charge), so the
+    five flows never hide each other. Behind the shared meter (C and the pricing models) the member has no meter of
+    its own: its import and export are what it takes from and gives to the community."""
+    order = _member_order(members)
+    color = MODEL_COLORS[name]
+    if "internal_payment" in members:   # only the models with a shared meter settle the members internally
+        exchange = "From the community (above zero), to the community (below zero)"
+    else:
+        exchange = "Import (above zero), export (below zero)"
+    _style()
+    fig, axes = plt.subplots(4, 4, figsize=(14, 9.5), sharex=True, sharey=True, layout="constrained")
+    for ax, member in zip(axes.flat, order):
+        h = member_hourly[member_hourly["member"] == member].sort_values("hour")
+        ax.fill_between(HOURS, h["pv"], step="mid", color=PV_FILL, lw=0, label="PV production")
+        ax.step(HOURS, h["import"], where="mid", color=color, label=exchange)
+        ax.step(HOURS, -h["export"], where="mid", color=color)
+        ax.step(HOURS, h["discharge"], where="mid", color=INK_2, ls="--", lw=1.5,
+                label="Battery discharge (above zero), charge (below zero)")
+        ax.step(HOURS, -h["charge"], where="mid", color=INK_2, ls="--", lw=1.5)
+        ax.axhline(0, color=INK_3, lw=0.8)
+        ax.set_title(f"{member} · slope {members.loc[member, 'slope']:g} DKK/kWh", loc="left")
+    for ax in axes[-1]:
+        _hour_axis(ax)
+        ax.set_xticks(range(0, 24, 4))   # fewer ticks than _hour_axis, because the panels are narrow
+    for ax in axes[:, 0]:
+        ax.set_ylabel("Power (kW)")
+    fig.suptitle(f"{MODEL_NAMES[name]} · flows of every member on day {day[1:]}", x=0.01, ha="left",
+                 fontweight="bold")
+    fig.legend(*axes.flat[0].get_legend_handles_labels(), loc="outside lower center", ncol=3)
     return fig
 
 
