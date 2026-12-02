@@ -45,7 +45,8 @@ The code and the CSV files use the short names; the figures use the plain names.
 **Experiments and checks**
 
 - `compare.py`: Question 1. Solves R, I and C and compares them: total costs, what each member pays, and which
-  members are better or worse off under the community contract.
+  members are better or worse off under the community contract. Also computes, from the saved comparisons of all
+  seven days, the rebates that bring every member back to its cheaper alternative, settled daily and over the week.
 - `experiments.py`: Question 1. Changes one contract term (the tariff discount, the cap or the penalty) step by step
   and solves R, I and C again at every step.
 - `q2_analysis.py`: Question 2. Solves the pricing variants one requirement at a time and compares them with R, I
@@ -56,11 +57,15 @@ The code and the CSV files use the short names; the figures use the plain names.
 **Output**
 
 - `results.py`: prints the results as tables in the console.
+- `days.py`: reads the saved CSV files of one model on every day of the week (nothing is solved again), for the
+  figures over the week, the bars of hours above the cap and the member-by-member figures of one saved day.
 - `plotting.py`: draws the figures. Each model has a fixed colour in every figure. R, I and C each get two
   figures of their own: the import at the DSO meter against the cap, and a member-by-member figure with every
   member's cost, import and load deviation (under individual contracts also each member's own cap). C and the
   pricing variants also get a price figure: the price the members pay in every hour, with a table of the day's
-  costs on top (total cost, local cost, grid bill, member payments and what the manager keeps).
+  costs on top (total cost, local cost, grid bill, member payments and what the manager keeps). The figures over
+  the week show one or more models on every saved day side by side, with the day-ahead price and the PV
+  availability underneath.
 
 **Given with the assignment (used unchanged)**
 

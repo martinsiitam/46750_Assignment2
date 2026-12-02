@@ -31,6 +31,9 @@
     python main.py --member_flows question2_dp_bb --day d1
                                                          every member's import, export, PV production and battery
                                                          charge and discharge in every hour of one saved day
+    python main.py --weekly_rebates                      the rebates that bring every member back to its cheaper
+                                                         alternative (R or I), settled daily and over the week, read
+                                                         from question1_compare saved for d1 ... d7
 
 Options: --visuals saves the figures (and shows them in an interactive terminal; --no-show never shows them),
 --day d1..d7 picks another day, --members prints every member's data, --demo runs the scenario demo (Question 3).
@@ -46,7 +49,8 @@ Results are written to results/<question>/<model or experiment>/<day>/, for exam
     Q2/sweeps/                     cap.csv; with --visuals cap.png
     <question>/<model>/days/       with --days_comparison: summary.csv (one row per day) and imports_vs_cap.png
     <question>/compare/days/       with --compare_with: <model>_vs_<model>.png, e.g. C_vs_DP_BB.png, R_vs_I_vs_C.png;
-                                   with --days_above_cap: above_cap.png
+                                   with --days_above_cap: above_cap.png; with --weekly_rebates (Q1):
+                                   rebates_days.csv, rebates_members.csv
     <question>/compare/<day>/      with --member_savings: member_savings_vs_<baseline>.png
     <question>/<model>/<day>/      with --member_flows: member_flows.png
 The day folder is d1 ... d7; for a community other than the base one it is <community>_<day>.
@@ -59,7 +63,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.compare import print_compare, run_compare
+from src.compare import load_weekly_rebates, missing_compare_days, print_compare, print_weekly_rebates, run_compare
 from src.data_loader import DAYS, list_communities, load_community
 from src.days import load_days, load_member_hourly, load_members, model_symbol, print_days
 from src.experiments import SWEEPS, run_sweep
@@ -281,6 +285,21 @@ def run_member_flows(question: str, day_folder: str, show: bool) -> int:
     return 0
 
 
+def run_weekly_rebates(community: str) -> int:
+    """The rebates of C against the cheaper of R and I, settled daily and over the week, read from the comparisons
+    saved for all seven days. The tables go to results/Q1/compare/days/."""
+    missing = missing_compare_days(RESULTS_DIR, community)
+    if missing:
+        print(f"\nNo comparison saved for {', '.join(missing)}: run python main.py --question question1_compare "
+              f"--day <day> for each of them first.")
+        return 1
+    res = load_weekly_rebates(RESULTS_DIR, community)
+    print_weekly_rebates(res)
+    folder = RESULTS_DIR / "Q1" / "compare" / ("days" if community == "base" else f"{community}_days")
+    report_saved(res.save(folder), folder)
+    return 0
+
+
 def question_and_model(question: str) -> tuple[str, str]:
     """The question folder and the model folder of a model's command, e.g. question2_dp_bb -> ("Q2", "DP_BB")."""
     return ("Q1", Q1_MODELS[question]) if question in Q1_MODELS else ("Q2", Q2_MODELS[question])
@@ -329,8 +348,13 @@ def main() -> int:
     parser.add_argument("--member_flows", choices=list(Q1_MODELS) + list(Q2_MODELS), metavar="QUESTION",
                         help="the question of one model: every member's flows in every hour of --day, read from the "
                              "CSV files")
+    parser.add_argument("--weekly_rebates", action="store_true",
+                        help="the rebates of C against the cheaper of R and I, settled daily and over the week, read "
+                             "from the saved question1_compare results of every day")
     args = parser.parse_args()
 
+    if args.weekly_rebates:
+        return run_weekly_rebates(args.community)
     if args.days_above_cap:
         return run_days_above_cap(args.days_above_cap, args.community, not args.no_show and sys.stdin.isatty())
     if args.member_savings:

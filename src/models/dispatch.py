@@ -1,3 +1,4 @@
+
 """The community model of Question 1: R, I and C as one linear program, chosen by a DispatchConfig.
 
     result = solve(community, "C")

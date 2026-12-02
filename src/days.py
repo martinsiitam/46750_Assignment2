@@ -29,7 +29,7 @@ import pandas as pd
 
 from src.data_loader import DAYS
 from src.models.config import IR_TOL
-from src.models.pricing import PRICING_CONFIGS, TIME_LIMIT
+from src.models.pricing import NO_SOLUTION_IN_TIME, PRICING_CONFIGS, TIME_LIMIT
 from src.scenario_generation import load_json
 
 DAY_METRICS = ("cap_kW", "daily_import", "peak_import", "hours_above_cap", "energy_above_cap", "members_cost",
@@ -41,17 +41,15 @@ class SavedDay:
     day: str                              # d1 ... d7
     weekday: str                          # e.g. "Monday"
     price: np.ndarray                     # the day-ahead price of every hour (DKK/kWh), from weekly_profiles.json
+    pv_ratio: np.ndarray                  # the PV availability of every hour (share of the rated power), from there too
     hourly: pd.DataFrame | None           # hourly.csv of the model, plus the load and PV of all members together
                                           # (from member_hourly.csv); None when the model has no solution that day
-    reference_import: pd.Series | None    # the reference model's import minus its export in every hour, when it is
-                                          # saved for that day
     status: str                           # how the solve ended ("optimal", "time limit", ...); "" for Question 1
 
 
 @dataclass
 class DaysResult:
     model: str              # the model's symbol, as in the CSV files and in MODEL_NAMES (e.g. "R", "DP^BB")
-    reference: str | None   # the model drawn in grey: R for I and C, C for the dynamic-pricing variants
     days: list[SavedDay]    # the saved days, in the order of the week
     missing: list[str]      # the days without a folder yet
     table: pd.DataFrame     # one row per saved day: weekday, status (Question 2) and DAY_METRICS
@@ -79,9 +77,14 @@ def _number(value):
 
 
 def _status_text(summary: pd.Series) -> str:
-    """The status of a Question 2 solve; a solve stopped at the time limit also gives its MIP gap."""
+    """The status of a Question 2 solve; a solve stopped at the time limit gives its MIP gap on a second line, and
+    one with no solution in time gives the time limit there ("no solution" / "in 600 s")."""
     status = summary["status"]
-    return f"{status}, gap {summary['mip_gap']:.0%}" if status == TIME_LIMIT else status
+    if status == TIME_LIMIT:
+        return f"{status}\ngap {summary['mip_gap']:.2%}"
+    if status == NO_SOLUTION_IN_TIME:
+        return f"no solution\nin {summary['time_limit_s']:.0f} s"
+    return status
 
 
 def model_symbol(question: str, model: str) -> str:
@@ -115,7 +118,6 @@ def load_member_hourly(results_dir: Path, question: str, model: str, day_folder:
 def load_days(results_dir: Path, question: str, model: str, community: str = "base") -> DaysResult:
     """Read the saved results of one model ("R", "I", "C", "DP", "DP_BB", ...) of one question ("Q1" or "Q2")."""
     name = model_symbol(question, model)
-    reference = None if model == "R" else ("R" if question == "Q1" else "C")
     week = load_json("weekly_profiles.json")["days"]
     days, missing, rows = [], [], []
     worse_off_than_R, n_members = set(), 0
@@ -131,18 +133,14 @@ def load_days(results_dir: Path, question: str, model: str, community: str = "ba
         if solved:
             load_and_pv = pd.read_csv(folder / "member_hourly.csv").groupby("hour")[["load", "pv"]].sum()
             hourly = pd.read_csv(folder / "hourly.csv", index_col=0).join(load_and_pv)
-        reference_import = None   # the reference models (R and C) are both Question 1 models
-        if reference is not None and (results_dir / "Q1" / reference / day_folder / "hourly.csv").exists():
-            reference_hourly = pd.read_csv(results_dir / "Q1" / reference / day_folder / "hourly.csv", index_col=0)
-            reference_import = reference_hourly["import"] - reference_hourly["export"]
         weekday = week[day]["name"].split(" (")[0]
         status = _status_text(s) if "status" in s else ""
-        days.append(SavedDay(day, weekday, np.array(week[day]["energy_price_DKK_per_kWh"]), hourly, reference_import,
-                             status))
+        days.append(SavedDay(day, weekday, np.array(week[day]["energy_price_DKK_per_kWh"]),
+                             np.array(week[day]["pv_hourly_profile_ratio"]), hourly, status))
 
         row = {"day": day, "weekday": weekday}
         if question == "Q2":
-            row["status"] = status
+            row["status"] = status.replace("\n", ", ")   # one line in summary.csv and the printed table
         row["cap_kW"] = s.get("cap_kW", np.nan)
         if solved:
             row |= {metric: s[metric] for metric in DAY_METRICS[1:5]}
@@ -157,7 +155,7 @@ def load_days(results_dir: Path, question: str, model: str, community: str = "ba
         rows.append(row)
     table = pd.DataFrame(rows, columns=["day", "weekday"] + (["status"] if question == "Q2" else [])
                          + list(DAY_METRICS)).set_index("day")
-    return DaysResult(name, reference, days, missing, table, worse_off_than_R, n_members)
+    return DaysResult(name, days, missing, table, worse_off_than_R, n_members)
 
 
 def print_days(res: DaysResult) -> None:

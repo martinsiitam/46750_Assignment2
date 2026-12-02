@@ -29,12 +29,13 @@ Run from the repository root. The defaults are the base case: community `base`, 
 | §1.3: model C (community contract) | `python main.py --question question1_community` |
 | §1.3–1.4: R vs I vs C | `python main.py --question question1_compare` |
 | §1.5: sensitivity to discount β, cap f, penalty α | `python main.py --question question1_sweep_discount` (`_cap`, `_penalty`) |
+| §1.6: rebates settled daily and over the week | `python main.py --weekly_rebates` (after `question1_compare` on d1…d7) |
 | §2: model DP (posted prices, cap only) | `python main.py --question question2_dp` |
 | §2: DP^BB (+ budget balance) | `python main.py --question question2_dp_bb` |
 | §2: DP^BB,IR (+ individual rationality, one uniform price) | `python main.py --question question2_dp_bb_ir` |
 | §2: DP^BB,IR-fee (+ individual rationality, fixed fee per member) | `python main.py --question question2_dp_bb_ir_fee` |
-| §2: the pricing steps against R, I and C | `python main.py --question question2_compare` |
-| §2: the pricing steps along the cap factor f | `python main.py --question question2_sweep_cap` |
+| §2: the pricing steps against R, I and C (about 15 min) | `python main.py --question question2_compare` |
+| §2: the pricing steps along the cap factor f (about 25 min) | `python main.py --question question2_sweep_cap` |
 | Validation | `python main.py --question validate_q1` / `validate_q2` |
 
 The analysis of the individual members uses one day per question: day 1 for Question 1 and day 7 for Question 2.
@@ -51,12 +52,17 @@ Options:
 - `--days_above_cap <models>` draws the hours and peak import above the cap of several models on every saved day.
 - `--member_savings <baseline> <models>` draws every member's saving against the baseline under the other models,
   on the saved `--day`.
+- `--member_flows <model>` draws every member's import, export, PV production and battery charge and discharge in
+  every hour of the saved `--day`, e.g. `python main.py --member_flows question2_dp_bb --day d7`.
+- `--weekly_rebates` solves nothing: from the saved `question1_compare` results of all seven days it computes the
+  rebates that bring every member back to its cheaper alternative (R or I), settled each day and once over the week.
+- `--members` prints every member's input data; `--demo` runs the scenario demo given with the assignment.
 
 Outputs go to `results/<question>/<model or experiment>/<day>/`, for example `results/Q1/C/d1/` (`summary.csv`,
 `members.csv`, `hourly.csv`, `member_hourly.csv` and, with `--visuals`, the figures). The model comparisons and
-`--member_savings` go to `results/<question>/compare/<day>/`, the sweeps to `results/<question>/sweeps/<day>/`.
-A days comparison of one model goes to `results/<question>/<model>/days/`; one of several models, and
-`--days_above_cap`, to `results/<question>/compare/days/`. The results used in the report are saved in the
+`--member_savings` go to `results/<question>/compare/<day>/`, `--member_flows` to the model's day folder, the sweeps to `results/<question>/sweeps/<day>/`.
+A days comparison of one model goes to `results/<question>/<model>/days/`; one of several models,
+`--days_above_cap` and `--weekly_rebates`, to `results/<question>/compare/days/`. The results used in the report are saved in the
 repository; running a command overwrites its folder.
 
 Units: kWh (Δt = 1 h) and DKK. Costs are positive.
@@ -73,7 +79,6 @@ does. The input data in `data/` is used unchanged; its formats are described in 
   in the cap sweep). A solve that stops at the time limit prints a warning with its gap and is not exactly
   repeatable. A model without a solution saves only its status in `summary.csv`; for DP^BB,IR the prices closest to
   individual rationality are saved instead.
-- The report's DP^BB result for day 7 is the saved schedule in `results/Q2/DP_BB/d7/`. Its `summary.csv` records
-  a solver runtime of 3,600.10 s and an achieved MIP gap of 0.184%, but not the time limit it was run with.
-  DP^BB,IR and DP^BB,IR-fee on day 7 also stopped at the time limit, with the same gap. A fresh run stops at the
-  configured time limit and can return a different schedule.
+- On day 7, DP^BB, DP^BB,IR and DP^BB,IR-fee all stopped at the time limit with a MIP gap of 0.18% (see
+  `status` and `mip_gap` in their `summary.csv`). The saved DP^BB,IR result was run with a longer time limit
+  (`solve_time_s` 6,511 s); a fresh run stops at 600 s and can return a different schedule.
