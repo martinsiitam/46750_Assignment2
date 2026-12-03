@@ -1,6 +1,6 @@
 day,weekday,status,cap_kW,daily_import,peak_import,hours_above_cap,energy_above_cap,members_cost,manager_budget,total_cost
 d1,Monday,optimal,9.39,180.08105263157896,9.39,0.0,0.0,372.18421135664,-7.00822511134902e-10,372.1842113573409
-d2,Tuesday,"no solution, in 3600 s",,,,,,,,
+d2,Tuesday,"no solution, in 600 s",,,,,,,,
 d3,Wednesday,"time limit, gap 5.01%",14.03,303.44221052631644,16.842436856683417,3.0,4.368436856683429,637.377498947378,1.1596057447604835e-11,637.3774989473662
 d4,Thursday,"no solution, in 600 s",,,,,,,,
 d5,Friday,"time limit, gap 7.08%",16.45,309.7963478947371,18.127999999999933,4.0,4.617213431589704,582.2159184172359,1.239850610090798e-05,582.2159060187298

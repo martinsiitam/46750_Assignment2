@@ -110,18 +110,19 @@ def _new_figure(width: float, panel_heights: list[float], table_rows: int = 0):
     return fig, table_ax, panels
 
 
-def _table(ax, columns: list[str], rows: list[list[str]], models: list[str]) -> None:
+def _table(ax, columns: list[str], rows: list[list[str]], models: list[str], fontsize: float = 8.5) -> None:
     """A small table of key numbers: a header row (labels may use two lines), shaded rows, and the model name (the
     first cell of every row) in the colour of the model in `models`. The model column is just wide enough for the
     longest name; the other columns share the rest."""
     ax.axis("off")
     longest_name = max(len(row[0]) for row in rows)
-    model_width = (0.3 + TABLE_CHAR_WIDTH_IN * longest_name) / ax.figure.get_figwidth()
+    char_width = TABLE_CHAR_WIDTH_IN * fontsize / 8.5   # TABLE_CHAR_WIDTH_IN is for 8.5 pt
+    model_width = (0.3 + char_width * longest_name) / ax.figure.get_figwidth()
     other_width = (1.0 - model_width) / (len(columns) - 1)
     table = ax.table(cellText=rows, colLabels=columns, loc="center", cellLoc="left", colLoc="left",
                      colWidths=[model_width] + [other_width] * (len(columns) - 1))
     table.auto_set_font_size(False)
-    table.set_fontsize(8.5)
+    table.set_fontsize(fontsize)
     table.scale(1.0, 1.35)
     for (row, col), cell in table.get_celld().items():
         cell.PAD = 0.03   # the space before the text, as a share of the cell width (matplotlib's default is 0.1)
@@ -335,9 +336,10 @@ def plot_above_cap(results: list[DaysResult], days: list[str]) -> plt.Figure:
         worse = "-" if res.model == "R" else f"{len(res.worse_off_than_R)} of {res.n_members}{covered}"
         rows.append([MODEL_NAMES[res.model], f"{h.sum():.0f}{covered}", f"{p.max():.1f}{covered}", worse])
     period = "a week" if len(days) == 7 else f"over {len(days)} days"
-    fig, table_ax, (ax_hours, ax_peak) = _new_figure(12, [2.4, 2.4], table_rows=len(results))
+    fig, table_ax, (ax_hours, ax_peak) = _new_figure(12, [2.8, 2.8], table_rows=len(results))
     _table(table_ax, ["Model", f"Hours above the cap\n({period})", "Highest peak above\nthe cap (kW)",
-                      "Members worse off than with\nno contract on any day"], rows, [res.model for res in results])
+                      "Members worse off than with\nno contract on any day"], rows, [res.model for res in results],
+           fontsize=9.5)   # 9.5 pt: the last header just fits its column
 
     x = np.arange(len(days))
     width = 0.8 / len(results)
@@ -370,12 +372,13 @@ def plot_above_cap(results: list[DaysResult], days: list[str]) -> plt.Figure:
     weekday = {d.day: d.weekday for res in results for d in res.days}
     ax_peak.set_xticks(x, [weekday[day] for day in days])
     ax_hours.tick_params(labelbottom=False)
+    _larger_axis_text([ax_hours, ax_peak])
     fig.suptitle("DSO benefits from central control but individuals can't be guaranteed to achieve better outcomes",
-                 x=0.01, ha="left", fontweight="bold")
+                 x=0.01, ha="left", fontweight="bold", fontsize=13)
     handles, labels = ax_hours.get_legend_handles_labels()
     order = sorted(range(len(labels)), key=lambda k: labels[k] in (WITHIN_CAP, NO_SOLUTION))   # models, then marks
     fig.legend([handles[k] for k in order], [labels[k] for k in order], loc="outside lower center",
-               ncol=3)   # the plain model names are long: three per row
+               ncol=3, fontsize=10)   # three long model names per row: 10 pt is the most that fits
     return fig
 
 
