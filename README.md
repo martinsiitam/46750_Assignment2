@@ -37,6 +37,10 @@ Run from the repository root. The defaults are the base case: community `base`, 
 | §2: the pricing steps against R, I and C (about 15 min) | `python main.py --question question2_compare` |
 | §2: the pricing steps along the cap factor f (about 25 min) | `python main.py --question question2_sweep_cap` |
 | §3.2: DP^det, the deterministic baseline (DP^BB at θ = 1) | `python main.py --question question3_dp_det` |
+| §3.3: SDP, stochastic dynamic pricing on 3 scenarios (about 10 min) | `python main.py --question question3_sdp --n_scenarios 3` |
+| §3.3: SDP on 1 scenario reproduces DP^det (validation) | `python main.py --question question3_sdp --n_scenarios 1` |
+| §3.2–3.3: replay a policy's prices on its 3 training scenarios | `python main.py --replay question3_sdp --n_scenarios 3`, and the same with `question3_dp_det` |
+| §3.2–3.3: replay a policy's prices on 100 unseen scenarios | `python main.py --replay question3_dp_det --replay_set out_of_sample`; `python main.py --replay question3_sdp --n_scenarios 3 --replay_set out_of_sample` |
 | Validation | `python main.py --question validate_q1` / `validate_q2` |
 
 The analysis of the individual members uses one day per question: day 1 for Question 1 and day 7 for Question 2.
@@ -69,6 +73,33 @@ DP^det of Question 3 goes to `results/Q3/DP_det/<day>/`, with the same files as 
 
 Units: kWh (Δt = 1 h) and DKK. Costs are positive.
 
+### Question 3: scenarios and replays
+
+Question 3 uses day d1. A scenario scales every member's demand profile by its own factor θ in [0.8, 1.2], drawn by
+the generator given with the assignment (`src/scenario_generation.py`). All scenarios of a set are equally likely.
+- **Training (in-sample) sets:** seed 1, with N = 1 (θ = 1, the expected preferences), 3 or 5 scenarios. The sets
+  are nested: N = 3 is the first three scenarios of N = 5.
+- **Unseen (out-of-sample) set:** seed 2, 100 scenarios, the same for every policy.
+- **The scenarios used** are saved in `results/Q3/scenarios/d1/`, one row per scenario and member, with θ and the
+  24 hourly reference loads: `in_sample_N1.csv` (the SDP validation), `in_sample_N3.csv` (SDP's training set and
+  both policies' in-sample replays), `in_sample_N5.csv` (DP^det's replay on 5 scenarios and the SDP run without a
+  solution) and `out_of_sample.csv` (both out-of-sample replays). Each file records the NumPy version, because the
+  draws come from NumPy's Beta generator.
+
+A replay (`--replay`) solves nothing new for the manager. It takes a policy's saved prices and, in every scenario,
+lets every member react to them. A member often has several equally cheap schedules, so two outcomes are reported:
+- **own choice:** every member picks alone, among its cheapest schedules, the one that changes its demand least;
+- **coordinated:** among the members' cheapest schedules, the one best for the community, which the pricing models
+  assume.
+
+Outputs:
+- `results/Q3/SDP/d1_N<n>/`: `summary.csv` (status, MIP gap, expected cost, its lower bound and the training checks),
+  `hourly.csv` (the posted prices), `scenarios.csv` and `members.csv` (every training scenario and member).
+- `replay_in_sample*.csv` go to `results/Q3/<model>/d1_N<n>/`. `replay_out_of_sample*.csv` go next to the policy's
+  prices, in `results/Q3/DP_det/d1/` or `results/Q3/SDP/d1_N<n>/`. Each replay gives one row per scenario and
+  outcome, one row per member, and a summary (expected cost, quantiles, CVaR95, budget deficits, cap exceedance,
+  members worse off than with no contract).
+
 ## Code
 
 `main.py` is the command line. Everything else is in `src/`; [src/README.md](src/README.md) explains what each file
@@ -86,3 +117,20 @@ does. The input data in `data/` is used unchanged; its formats are described in 
   (`solve_time_s` 6,511 s); a fresh run stops at 600 s and can return a different schedule.
 - DP^det (Question 3) is DP^BB on the same data, so its `total_cost` equals that of `results/Q2/DP_BB/<day>/`
   within the MIP gap; its prices and schedule may differ, because they are not unique.
+- SDP (Question 3) is a MILP with the same solver settings as Question 2 and Gurobi 13.0.1 (`gurobi_version` in its
+  `summary.csv`). `--time_limit` (default 600 s) and `--mip_focus` (0 or 1, default 0) change them. It starts from
+  DP^det's saved prices, so run `question3_dp_det` first; without them it starts from nothing. Its size grows
+  linearly with N: 8,536 variables and 3,008 SOS1 pairs at N = 1, 25,560 and 9,024 at N = 3.
+- SDP solve times on d1:
+  - N = 1: 0.3 s. It returns DP^det's prices and cost, because the start is already optimal.
+  - N = 3: stopped at the 600 s time limit with a MIP gap of 0.25% (cost 368.36 DKK, lower bound 367.43 DKK). For
+    its first 7.5 minutes it shared the computer with another solve, so a fresh run can end with a smaller gap and
+    other prices.
+  - N = 5: no solution within 600 s, with MIPFocus 0 or 1. DP^det's prices cannot balance the budget on average over
+    these 5 scenarios, so they give no starting point. `results/Q3/SDP/d1_N5/summary.csv` records only the status.
+- SDP's `summary.csv` holds its training checks (`training_checks_ok`): every member's schedule is optimal for it, the
+  budget balances on average, and the solver's objective and grid bill match the values rebuilt from the schedules.
+  The replay refuses prices whose checks failed. Every replay records `price_id`, a short fingerprint of the prices it
+  used.
+- A replay takes about 0.2 s per scenario (22 s for the 100 unseen scenarios). Its member problems are linear and
+  quadratic programs, so it is repeatable.

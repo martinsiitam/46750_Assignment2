@@ -16,6 +16,7 @@ in the main [README](../README.md).
 | DP^BB,IR | Dynamic pricing, balanced budget, nobody worse off | As DP^BB, and with one price for all, no member pays more than with no contract |
 | DP^BB,IR-fee | Dynamic pricing, balanced budget, member fees | As DP^BB, plus a fixed daily fee or rebate per member so that nobody is worse off |
 | DP^det | Dynamic pricing, balanced budget, expected preferences | DP^BB solved at the members' expected preferences (θ = 1); Question 3 evaluates its prices on scenarios |
+| SDP | Stochastic dynamic pricing | One set of hourly prices for N equally likely scenarios of the members' preferences: the members react in every scenario, the expected cost is minimised and the budget balances on average |
 
 The code and the CSV files use the short names; the figures use the plain names.
 
@@ -45,6 +46,11 @@ The code and the CSV files use the short names; the figures use the plain names.
 - `deterministic_pricing.py`: Question 3. The deterministic baseline DP^det: the DP^BB model of `pricing.py`,
   solved at the members' expected preferences (every profile scaling parameter at its mean, 1). That is the community
   as loaded, so the file only names the variant. Its prices are the baseline the stochastic models are compared with.
+- `stochastic_pricing.py`: Question 3. SDP: the manager posts one set of hourly prices before knowing which scenario
+  happens. Every scenario gets its own copy of the members, their optimality conditions (from `member_kkt.py`), the
+  community meter and the exact grid bill. The manager minimises the expected community cost, and the members'
+  payments cover the grid bill on average over the scenarios. After the solve it rebuilds every scenario from the
+  schedules and checks the solution against the solver's values (`training_checks_ok` in the summary).
 
 **Experiments and checks**
 
@@ -55,6 +61,13 @@ The code and the CSV files use the short names; the figures use the plain names.
   and solves R, I and C again at every step.
 - `q2_analysis.py`: Question 2. Solves the pricing variants one requirement at a time and compares them with R, I
   and C; and does the same for a range of caps.
+- `q3_scenarios.py`: Question 3. Draws the scenario sets (fixed seeds), turns a scenario into the members of that
+  scenario, saves the scenarios used, and computes the results of one scenario from the members' schedules: the
+  costs, the manager's budget, the import above the cap, and every member's cost against no contract.
+- `q3_replay.py`: Question 3. Replays a policy's saved prices on a scenario set: in every scenario every member
+  reacts to the prices, once on its own (it changes its demand as little as possible among its cheapest schedules)
+  and once coordinated (the cheapest schedules best for the community). Summarises the results over the set:
+  expected cost, quantiles, CVaR95, budget deficits, cap exceedance and members worse off.
 - `validation.py`: the checks the assignment asks for. For example, C without cap and discount must give the same
   result as R, and DP must give the same result as C.
 
