@@ -76,6 +76,10 @@ The code and the CSV files use the short names; the figures use the plain names.
   reacts to the prices, once on its own (it changes its demand as little as possible among its cheapest schedules)
   and once coordinated (the cheapest schedules best for the community). Summarises the results over the set:
   expected cost, quantiles, CVaR95, budget deficits and surpluses, cap exceedance and members worse off.
+- `q3_compare.py`: Question 3. Reads every saved policy (nothing is solved) and puts them side by side: the training
+  result and both replays of each, every SDP model against DP^det on the same unseen scenarios, and base SDP at every
+  number of training scenarios N. It uses the replay's own summary rule, so the numbers match the replay summaries,
+  and it leaves out (and names) any policy or replay the replay checks would refuse.
 - `validation.py`: the checks the assignment asks for. For example, C without cap and discount must give the same
   result as R, and DP must give the same result as C.
 
@@ -91,6 +95,10 @@ The code and the CSV files use the short names; the figures use the plain names.
   costs on top (total cost, local cost, grid bill, member payments and what the manager keeps). The figures over
   the week show one or more models on every saved day side by side, with the day-ahead price and the PV
   availability underneath.
+- `q3_plotting.py`: the Question 3 figures, drawn from the tables of `q3_compare.py`: base SDP against the number
+  of training scenarios, the expected cost against the risk each variant hedges, and the cost on the unseen
+  scenarios of every policy. The SDP models share one colour (teal) and differ by marker shape; DP^det keeps its
+  colour.
 
 **Given with the assignment (used unchanged)**
 

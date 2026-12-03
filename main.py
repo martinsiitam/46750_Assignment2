@@ -34,6 +34,9 @@
                                                          _cc and _cvar, with the options of the run)
     python main.py --replay question3_dp_det --replay_set out_of_sample
                                                          the same on the 100 out-of-sample scenarios
+    python main.py --q3_compare --n_scenarios 3 --visuals
+                                                         the saved Q3 policies trained on 3 scenarios side by side,
+                                                         and the N study (nothing is solved)
 
     python main.py --question question1_base --days_comparison
                                                          one model on every day already solved, read from its CSV
@@ -76,6 +79,8 @@ Results are written to results/<question>/<model or experiment>/<day>/, for exam
                                    replay_out_of_sample*.csv go next to the policy's prices (Q3/DP_det/<day>/ or
                                    Q3/<SDP key>/<day>_N<n>/)
     Q3/scenarios/<day>/            the scenarios used: in_sample_N<n>.csv, out_of_sample.csv
+    Q3/compare/<day>/              with --q3_compare: policies_N<n>.csv, paired_N<n>.csv, n_study.csv; with --visuals
+                                   n_study.png, sensitivity_N<n>.png, cost_distribution_N<n>.png
     <question>/<model>/days/       with --days_comparison: summary.csv (one row per day) and imports_vs_cap.png
     <question>/compare/days/       with --compare_with: <model>_vs_<model>.png, e.g. C_vs_DP_BB.png, R_vs_I_vs_C.png;
                                    with --days_above_cap: above_cap.png; with --weekly_rebates (Q1):
@@ -108,6 +113,8 @@ from src.plotting import (plot_above_cap, plot_days, plot_days_models, plot_impo
                           plot_pricing_cap_sweep, plot_sweep, save_figures)
 from src.q2_analysis import (print_pricing_cap_sweep, print_pricing_comparison, run_pricing_cap_sweep,
                              run_pricing_comparison)
+from src.q3_compare import compare_policies, print_comparison
+from src.q3_plotting import plot_cost_distribution, plot_n_study, plot_sensitivity
 from src.q3_replay import print_replay, replay, summary_table
 from src.q3_scenarios import (COST_CHECK_TOL, IN_SAMPLE_SEED, N_IN_SAMPLE, N_OUT_OF_SAMPLE, OUT_OF_SAMPLE_SEED,
                               draw_scenarios, manifest, policy_problems, read_posted_prices)
@@ -385,6 +392,21 @@ def run_q3_replay(question: str, community, n: int, replay_set: str, day_folder:
     report_saved(paths + [summary_path], folder)
     return 0
 
+
+def run_q3_compare(n: int, day_folder: str, visuals: bool, show: bool) -> int:
+    """The saved Q3 policies at N = n side by side, and the N study; solves nothing."""
+    result = compare_policies(RESULTS_DIR / "Q3", day_folder, n)
+    print_comparison(result)
+    folder = RESULTS_DIR / "Q3" / "compare" / day_folder
+    paths = result.save(folder)
+    if visuals:
+        figures = {folder / "n_study.png": plot_n_study(result.n_study),
+                   folder / f"sensitivity_N{n}.png": plot_sensitivity(result.table, n),
+                   folder / f"cost_distribution_N{n}.png": plot_cost_distribution(result.table, n)}
+        paths += save_figures(figures, show)
+    report_saved(paths, folder)
+    return 0
+
 Q1_MODELS = {
     "question1_base": "R",
     "question1_individual": "I",
@@ -574,6 +596,9 @@ def main() -> int:
     parser.add_argument("--replay", choices=list(Q3_MODELS), metavar="QUESTION",
                         help="the question of a Question 3 policy: replay its saved prices on a scenario set "
                              "(see --replay_set and --n_scenarios)")
+    parser.add_argument("--q3_compare", action="store_true",
+                        help="Question 3: the saved policies at --n_scenarios side by side, and the N study, read from "
+                             "the CSV files (nothing is solved); with --visuals also the figures")
     parser.add_argument("--replay_set", default="in_sample", choices=["in_sample", "out_of_sample"],
                         help=f"with --replay: the in-sample set of --n_scenarios scenarios (seed {IN_SAMPLE_SEED}), or "
                              f"the {N_OUT_OF_SAMPLE} out-of-sample scenarios (seed {OUT_OF_SAMPLE_SEED})")
@@ -616,6 +641,12 @@ def main() -> int:
         except ValueError as err:
             parser.error(str(err))
 
+    if args.q3_compare:
+        if args.question or args.replay:
+            parser.error("--q3_compare reads saved results; it is not used with --question or --replay")
+        day_folder = args.day if args.community == "base" else f"{args.community}_{args.day}"
+        return run_q3_compare(args.n_scenarios, day_folder, args.visuals,
+                              args.visuals and not args.no_show and sys.stdin.isatty())
     if args.weekly_rebates:
         return run_weekly_rebates(args.community)
     if args.days_above_cap:

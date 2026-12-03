@@ -188,7 +188,9 @@ def summary_table(scenario_rows: pd.DataFrame, member_rows: pd.DataFrame, replay
             # Total cost (DKK)
             "expected_total_cost": expected(cost),
             "total_cost_p5": quantile(cost, p, 0.05),
+            "total_cost_p25": quantile(cost, p, 0.25),
             "total_cost_p50": quantile(cost, p, 0.50),
+            "total_cost_p75": quantile(cost, p, 0.75),
             "total_cost_p95": quantile(cost, p, 0.95),
             "total_cost_cvar95": cvar(cost, p),
             # Its components (DKK)
@@ -196,8 +198,10 @@ def summary_table(scenario_rows: pd.DataFrame, member_rows: pd.DataFrame, replay
             "expected_energy_cost": expected(s["energy_cost"]),
             "expected_tariff_cost": expected(s["tariff_cost"]),
             "expected_penalty_cost": expected(s["penalty_cost"]),
+            "penalty_cost_p95": quantile(s["penalty_cost"].to_numpy(dtype=float), p, 0.95),
             # The manager's budget (DKK; below zero is a deficit, above the slack a surplus, the same for every policy)
             "expected_manager_budget": expected(budget),
+            "manager_budget_p5": quantile(budget, p, 0.05),
             "deficit_frequency": expected(budget < -BUDGET_TOL),
             "expected_deficit": expected(np.maximum(-budget, 0.0)),
             "surplus_frequency": expected(budget > BUDGET_BALANCE_SLACK_DKK + BUDGET_TOL),

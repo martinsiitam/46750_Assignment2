@@ -1,0 +1,13 @@
+,value
+model,SDP^CC
+policy_key,SDP_CC_eps0_slack2
+epsilon,0
+cvar_weight,
+budget_slack_dkk,2
+status,Gurobi status 11
+n_scenarios,3
+in_sample_seed,1
+time_limit_s,600
+mip_focus,0
+elapsed_s,502.28269739984535
+start,DP_det/d1

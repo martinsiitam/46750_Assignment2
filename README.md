@@ -44,6 +44,7 @@ Run from the repository root. The defaults are the base case: community `base`, 
 | §3.4: SDP^CVaR, expected cost and CVaR95 weighted by λ | `python main.py --question question3_sdp_cvar --n_scenarios 3 --cvar_weight 1/2` |
 | §3.2–3.4: replay a policy's prices on its training scenarios | `python main.py --replay question3_sdp --n_scenarios 3`; the same with `question3_dp_det`, and with the options of the run, e.g. `--replay question3_sdp_cc --n_scenarios 3 --epsilon 1/3` |
 | §3.2–3.4: replay a policy's prices on 100 unseen scenarios | the same with `--replay_set out_of_sample`, e.g. `python main.py --replay question3_dp_det --replay_set out_of_sample` |
+| §3.3–3.5: every saved policy trained on 3 scenarios side by side, the N study and the three figures (solves nothing) | `python main.py --q3_compare --n_scenarios 3 --visuals` |
 | Validation | `python main.py --question validate_q1` / `validate_q2` |
 
 The analysis of the individual members uses one day per question: day 1 for Question 1 and day 7 for Question 2.
@@ -130,6 +131,11 @@ Outputs:
   `results/Q3/<SDP folder>/d1_N<n>/`. Each replay gives one row per scenario and outcome, one row per member, and a
   summary (expected cost, quantiles, CVaR95, budget deficits and surpluses above 2 DKK, cap exceedance, members
   worse off than with no contract).
+- `results/Q3/compare/d1/` (`--q3_compare`): `policies_N<n>.csv` (every policy trained on n scenarios: its training
+  result and both replays, under both outcomes, with its target, solver status and size), `paired_N<n>.csv` (every
+  SDP model minus DP^det on the same 100 unseen scenarios, with a 95 % interval) and `n_study.csv` (base SDP at every
+  saved N). A policy enters only when its replays would accept it; anything left out is listed with the reason. With
+  `--visuals`: `n_study.png`, `sensitivity_N<n>.png` and `cost_distribution_N<n>.png`.
 
 ## Code
 
@@ -162,6 +168,13 @@ does. The input data in `data/` is used unchanged; its formats are described in 
     other prices.
   - N = 5: no solution within 600 s, with MIPFocus 0 or 1. DP^det's prices cannot balance the budget on average over
     these 5 scenarios, so they give no starting point. `results/Q3/SDP/d1_N5/summary.csv` records only the status.
+- SDP solve times on d1 within ±2 DKK (the default slack), each started from DP^det's prices:
+  - N = 1: 0.3 s, optimal.
+  - N = 2: stopped at 600 s with a MIP gap of 0.02 %, first solution after 0.3 s. For its first 8 minutes it shared
+    the computer with another solve.
+  - N = 3: stopped at 600 s with a MIP gap of 0.11 %, first solution after 0.9 s.
+  - N = 4: stopped at 600 s with a MIP gap of 0.35 %; the first solution came only after 356 s.
+  - N = 5: no solution within 600 s.
 - The `summary.csv` of an SDP model holds its training checks (`training_checks_ok`): every member's schedule is
   optimal for it, the expected budget lies within ±δ, and the solver's objective and grid bill match the values
   rebuilt from the schedules. SDP^CC also checks the number of training scenarios outside its band. For SDP^CVaR the

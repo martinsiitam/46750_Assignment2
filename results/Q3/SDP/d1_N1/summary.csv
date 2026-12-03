@@ -1,5 +1,11 @@
 ,value
 model,SDP
+policy_key,SDP
+epsilon,
+cvar_weight,
+budget_slack_dkk,0
+allowed_deficits,
+cvar_alpha,
 bound_battery_duals,False
 n_scenarios,1
 in_sample_seed,1
@@ -18,7 +24,11 @@ restricted_cost_lower_bound,
 total_cost,372.1842113573408
 manager_budget,-7.00822511134902e-10
 worst_manager_budget,-7.00822511134902e-10
+deficit_count,0
 energy_above_cap,2.4868995751603507e-14
+cvar,372.18421135734076
+risk_objective,
+cvar_epigraph_slack,
 max_cost_residual,6.136069430340285e-11
 budget_check,-7.00822511134902e-10
 objective_check,-2.8421709430404007e-13
@@ -30,6 +40,10 @@ training_checks_failed,
 n_vars,8536
 n_constrs,6937
 n_sos,3008
-build_time_s,0.14642310002818704
-solve_time_s,0.3429999351501465
-benchmark_time_s,0.11937999981455505
+n_gen_constrs,0
+build_time_s,0.15921939979307353
+first_solution_time_s,0.1770000457763672
+solve_time_s,0.4519999027252197
+benchmark_time_s,0.14128679991699755
+start,DP_det/d1
+baseline_check,passed
