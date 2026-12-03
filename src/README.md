@@ -15,6 +15,7 @@ in the main [README](../README.md).
 | DP^BB | Dynamic pricing, balanced budget | As DP, and the members' payments exactly cover the community's grid bill |
 | DP^BB,IR | Dynamic pricing, balanced budget, nobody worse off | As DP^BB, and with one price for all, no member pays more than with no contract |
 | DP^BB,IR-fee | Dynamic pricing, balanced budget, member fees | As DP^BB, plus a fixed daily fee or rebate per member so that nobody is worse off |
+| DP^det | Dynamic pricing, balanced budget, expected preferences | DP^BB solved at the members' expected preferences (θ = 1); Question 3 evaluates its prices on scenarios |
 
 The code and the CSV files use the short names; the figures use the plain names.
 
@@ -41,6 +42,9 @@ The code and the CSV files use the short names; the figures use the plain names.
   DP, DP^BB, DP^BB,IR and DP^BB,IR-fee. DP^BB,IR is solved in two steps: first the prices that leave the members as
   little worse off than with no contract as possible, then, if nobody is worse off, the best prices for the
   community. If somebody stays worse off, the closest prices found are saved instead.
+- `deterministic_pricing.py`: Question 3. The deterministic baseline DP^det: the DP^BB model of `pricing.py`,
+  solved at the members' expected preferences (every profile scaling parameter at its mean, 1). That is the community
+  as loaded, so the file only names the variant. Its prices are the baseline the stochastic models are compared with.
 
 **Experiments and checks**
 

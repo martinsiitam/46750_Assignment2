@@ -36,6 +36,7 @@ Run from the repository root. The defaults are the base case: community `base`, 
 | §2: DP^BB,IR-fee (+ individual rationality, fixed fee per member) | `python main.py --question question2_dp_bb_ir_fee` |
 | §2: the pricing steps against R, I and C (about 15 min) | `python main.py --question question2_compare` |
 | §2: the pricing steps along the cap factor f (about 25 min) | `python main.py --question question2_sweep_cap` |
+| §3.2: DP^det, the deterministic baseline (DP^BB at θ = 1) | `python main.py --question question3_dp_det` |
 | Validation | `python main.py --question validate_q1` / `validate_q2` |
 
 The analysis of the individual members uses one day per question: day 1 for Question 1 and day 7 for Question 2.
@@ -64,6 +65,7 @@ Outputs go to `results/<question>/<model or experiment>/<day>/`, for example `re
 A days comparison of one model goes to `results/<question>/<model>/days/`; one of several models,
 `--days_above_cap` and `--weekly_rebates`, to `results/<question>/compare/days/`. The results used in the report are saved in the
 repository; running a command overwrites its folder.
+DP^det of Question 3 goes to `results/Q3/DP_det/<day>/`, with the same files as DP^BB.
 
 Units: kWh (Δt = 1 h) and DKK. Costs are positive.
 
@@ -82,3 +84,5 @@ does. The input data in `data/` is used unchanged; its formats are described in 
 - On day 7, DP^BB, DP^BB,IR and DP^BB,IR-fee all stopped at the time limit with a MIP gap of 0.18% (see
   `status` and `mip_gap` in their `summary.csv`). The saved DP^BB,IR result was run with a longer time limit
   (`solve_time_s` 6,511 s); a fresh run stops at 600 s and can return a different schedule.
+- DP^det (Question 3) is DP^BB on the same data, so its `total_cost` equals that of `results/Q2/DP_BB/<day>/`
+  within the MIP gap; its prices and schedule may differ, because they are not unique.

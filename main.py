@@ -14,6 +14,8 @@
     python main.py --question question2_compare          the pricing steps against R, I and C (about 15 min)
     python main.py --question question2_sweep_cap        the pricing steps along the cap factor (about 25 min)
     python main.py --question validate_q2                DP reproduces C; KKT residuals; indifferent member-hours
+    python main.py --question question3_dp_det           DP^det: DP^BB at the expected preferences (theta = 1),
+                                                         the deterministic baseline of Question 3
 
     python main.py --question question1_base --days_comparison
                                                          one model on every day already solved, read from its CSV
@@ -47,6 +49,7 @@ Results are written to results/<question>/<model or experiment>/<day>/, for exam
                                    member-hours); with --visuals imports_vs_cap.png and prices.png (C in grey)
     Q2/compare/                    summary.csv, members.csv; with --visuals member_benefits.png
     Q2/sweeps/                     cap.csv; with --visuals cap.png
+    Q3/DP_det/                     as Q2/DP_BB/ (C in grey in the figures)
     <question>/<model>/days/       with --days_comparison: summary.csv (one row per day) and imports_vs_cap.png
     <question>/compare/days/       with --compare_with: <model>_vs_<model>.png, e.g. C_vs_DP_BB.png, R_vs_I_vs_C.png;
                                    with --days_above_cap: above_cap.png; with --weekly_rebates (Q1):
@@ -67,6 +70,7 @@ from src.compare import load_weekly_rebates, missing_compare_days, print_compare
 from src.data_loader import DAYS, list_communities, load_community
 from src.days import load_days, load_member_hourly, load_members, model_symbol, print_days
 from src.experiments import SWEEPS, run_sweep
+from src.models.deterministic_pricing import DETERMINISTIC
 from src.models.dispatch import solve
 from src.models.pricing import PRICING_CONFIGS, TIME_LIMIT_S, ModelNotSolved, save_no_solution, solve_pricing
 from src.plotting import (plot_above_cap, plot_days, plot_days_models, plot_imports_vs_cap, plot_member_benefits,
@@ -176,6 +180,28 @@ def run_q2_sweep(community, opt: Options) -> int:
     report_saved(paths, folder)
     return 0
 
+
+def run_q3_deterministic(community, opt: Options) -> int:
+    """DP^det: DP^BB solved on the loaded community, which holds the expected preferences (theta = 1)."""
+    folder = opt.folder("Q3", "DP_det")
+    try:
+        result = solve_pricing(community, DETERMINISTIC)
+    except ModelNotSolved as err:   # saved too, so that older output files cannot be mistaken for this run
+        print(f"\nNo solution: {err}")
+        report_saved(save_no_solution(folder, DETERMINISTIC.name, err.status, TIME_LIMIT_S), folder)
+        return 0
+    print_result(result)
+    paths = result.save(folder)
+    if opt.visuals:
+        central = solve(community, "C")   # drawn in grey for comparison, as in Question 2
+        figures = {
+            folder / "imports_vs_cap.png": plot_imports_vs_cap(result, central),
+            folder / "prices.png": plot_prices(result, central),
+        }
+        paths += save_figures(figures, opt.show)
+    report_saved(paths, folder)
+    return 0
+
 Q1_MODELS = {
     "question1_base": "R",
     "question1_individual": "I",
@@ -194,6 +220,8 @@ Q2_MODELS = {
 }
 QUESTIONS = (list(Q1_MODELS) + ["question1_compare"] + list(Q1_SWEEPS) + ["validate_q1"]
              + list(Q2_MODELS) + ["question2_compare", "question2_sweep_cap", "validate_q2"])
+Q3_MODELS = {"question3_dp_det": "DP_det"}
+QUESTIONS += list(Q3_MODELS)
 
 
 def run_days_comparison(question: str, community: str, show: bool) -> int:
@@ -388,6 +416,8 @@ def main() -> int:
         show = args.visuals and not args.no_show and sys.stdin.isatty()
         day_folder = community.day if community.community == "base" else f"{community.community}_{community.day}"
         options = Options(day_folder=day_folder, visuals=args.visuals, show=show)
+        if args.question in Q3_MODELS:
+            return run_q3_deterministic(community, options)
         return run_question(args.question, community, options)
     return 0
 

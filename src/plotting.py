@@ -45,6 +45,7 @@ MODEL_COLORS = {
     "DP^BB": "#e87ba4",          # magenta
     "DP^BB,IR": "#008300",       # green
     "DP^BB,IR-fee": "#6250d6",   # violet
+    "DP^det": "#7a286f",         # dark plum: close to DP^BB's magenta, yet distinct (slot 8 is the red of EXCEED_COLOR)
 }
 # The plain name of every model, used in the titles, legends and tables of the figures
 MODEL_NAMES = {
@@ -55,6 +56,7 @@ MODEL_NAMES = {
     "DP^BB": "Dynamic pricing, balanced budget",
     "DP^BB,IR": "Dynamic pricing, balanced budget, nobody worse off",
     "DP^BB,IR-fee": "Dynamic pricing, balanced budget, member fees",
+    "DP^det": "Dynamic pricing, balanced budget, expected preferences",
 }
 EXCEED_COLOR = "#e34948"
 INK, INK_2, INK_3 = "#0b0b0b", "#52514e", "#8c8b86"      # primary, secondary and muted text
