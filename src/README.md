@@ -17,7 +17,7 @@ in the main [README](../README.md).
 | DP^BB,IR-fee | Dynamic pricing, balanced budget, member fees | As DP^BB, plus a fixed daily fee or rebate per member so that nobody is worse off |
 | DP^det | Dynamic pricing, balanced budget, expected preferences | DP^BB solved at the members' expected preferences (θ = 1); Question 3 evaluates its prices on scenarios |
 | SDP | Stochastic dynamic pricing | One set of hourly prices for N equally likely scenarios of the members' preferences: the members react in every scenario, the expected cost is minimised and the budget balances on average, within ±2 DKK (exactly with `--budget_slack 0`) |
-| SDP^CC | Stochastic dynamic pricing, few deficits | As SDP, and at most a share ε of the training scenarios may end with a budget deficit |
+| SDP^CC | Stochastic dynamic pricing, few budget violations | As SDP, and at most a share ε of the training scenarios may end with a budget deficit or with a surplus above the slack |
 | SDP^CVaR | Stochastic dynamic pricing, risk-averse | As SDP, but the cost to minimise mixes the expected cost with the cost of the costliest scenarios (CVaR95), with weight λ |
 
 The code and the CSV files use the short names; the figures use the plain names.
@@ -53,7 +53,7 @@ The code and the CSV files use the short names; the figures use the plain names.
   posts one set of hourly prices before knowing which scenario happens. Every scenario gets its own copy of the
   members, their optimality conditions (from `member_kkt.py`), the community meter and the exact grid bill. The
   manager minimises the expected community cost, and the members' payments cover the grid bill on average over the
-  scenarios, within a small slack. SDP^CC limits the number of training scenarios with a deficit; SDP^CVaR puts the
+  scenarios, within a small slack. SDP^CC limits the number of training scenarios with a deficit or a surplus above the slack; SDP^CVaR puts the
   cost of the costliest scenarios into the objective. After the solve it rebuilds every scenario from the schedules
   and checks the solution against the solver's values (`training_checks_ok` in the summary). At N = 1 it also checks
   the result against DP^det (`baseline_check`).
@@ -75,7 +75,7 @@ The code and the CSV files use the short names; the figures use the plain names.
 - `q3_replay.py`: Question 3. Replays a policy's saved prices on a scenario set: in every scenario every member
   reacts to the prices, once on its own (it changes its demand as little as possible among its cheapest schedules)
   and once coordinated (the cheapest schedules best for the community). Summarises the results over the set:
-  expected cost, quantiles, CVaR95, budget deficits, cap exceedance and members worse off.
+  expected cost, quantiles, CVaR95, budget deficits and surpluses, cap exceedance and members worse off.
 - `validation.py`: the checks the assignment asks for. For example, C without cap and discount must give the same
   result as R, and DP must give the same result as C.
 

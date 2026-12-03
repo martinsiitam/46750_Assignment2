@@ -162,8 +162,9 @@ def policy_problems(summary_csv: Path, deterministic: bool, settings: dict | Non
     A status with a solution is not enough, and the prices in hourly.csv next to the summary must be the ones it
     validated.
     - An SDP-family summary must show that its training checks passed (training_checks_ok), hold the requested
-      settings (epsilon, cvar_weight, budget_slack_dkk, as StochasticConfig.settings gives them; a summary written
-      before the budget slack existed counts as slack 0) and, when n_scenarios is given, the training set of that size
+      settings (epsilon, cvar_weight, budget_slack_dkk, band_upper_dkk, as StochasticConfig.settings gives them; a
+      summary written before the budget slack existed counts as slack 0, and an SDP^CC summary without band_upper_dkk,
+      from the earlier deficit-only rule, is refused) and, when n_scenarios is given, the training set of that size
       and IN_SAMPLE_SEED. At N = 1 it must have passed its check against DP^det (baseline_check). The price_id of
       hourly.csv must equal the summary's.
     - DP^det's summary (written by Q2's code) has no such verdict and no price_id, so its saved budget, grid-bill and

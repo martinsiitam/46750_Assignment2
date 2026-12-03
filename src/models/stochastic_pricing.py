@@ -15,17 +15,18 @@ second stage, with one copy per scenario. This makes a two-stage stochastic MILP
 delta = 0 it is DP^det.
 
 The variants are settings of the same model, one at a time (StochasticConfig):
-    SDP^CC    at most k = floor(epsilon * N) training scenarios may have a deficit below -BUDGET_TOL: one binary z_y
-              per scenario, z_y = 0 implies payments_y - grid_bill_y >= -BUDGET_TOL + COST_CHECK_TOL (a Gurobi
-              indicator, no big-M; the margin keeps a budget rebuilt from the schedules from counting as a deficit),
-              and sum_y z_y <= k. The expected budget rule is kept.
+    SDP^CC    at most k = floor(epsilon * N) training scenarios may end outside the band [-BUDGET_TOL, delta]: with a
+              deficit (a budget below -BUDGET_TOL) or with a surplus above delta. One binary z_y per scenario;
+              z_y = 0 implies -BUDGET_TOL + COST_CHECK_TOL <= payments_y - grid_bill_y <= delta + BUDGET_TOL -
+              COST_CHECK_TOL (two Gurobi indicators, no big-M; the margin keeps a budget rebuilt from the schedules
+              inside the band), and sum_y z_y <= k. The expected budget rule is kept.
     SDP^CVaR  the objective becomes (1 - lambda) * E[cost] + lambda * CVaR_alpha[cost], alpha = 0.95, in its linear
               form: a free eta and s_y >= 0, s_y >= cost_y - eta, CVaR = eta + sum_y phi_y * s_y / (1 - alpha). With
               N <= 20 equally likely scenarios CVaR_0.95 is the worst training scenario's cost.
 
 Size: every member-hour of every scenario adds a fixed number of variables, constraints and SOS1 pairs, so the model
 grows as |N| * |Y| * |T|, plus |Y| * |T| for the meters, |T| prices and one or two budget constraints. SDP^CC adds N
-binaries, N indicators and one constraint; SDP^CVaR adds N + 1 variables and N constraints.
+binaries, 2N indicators and one constraint; SDP^CVaR adds N + 1 variables and N constraints.
 
 When a member has several best responses, the solver picks one (optimistic, as in Q2), so the training schedule is
 "solver-selected". The replay (src/q3_replay.py) shows what happens when the members choose for themselves.
@@ -67,7 +68,7 @@ def fraction_key(value: Fraction) -> str:
 @dataclass(frozen=True)
 class StochasticConfig:
     """The settings of the stochastic pricing model. At most one variant switch is set:
-        epsilon       SDP^CC: the share of training scenarios that may have a deficit
+        epsilon       SDP^CC: the share of training scenarios that may end outside the budget band
         cvar_weight   SDP^CVaR: the weight lambda of CVaR95 in the objective
     budget_slack is delta in DKK (0: exact balance). All three are exact fractions, so k and the folder key are exact."""
     epsilon: Fraction | None = None
@@ -100,15 +101,17 @@ class StochasticConfig:
             key += f"_slack{fraction_key(self.budget_slack)}"
         return key
 
-    def allowed_deficits(self, n_scenarios: int) -> int:
+    def allowed_violations(self, n_scenarios: int) -> int:
         """SDP^CC's k = floor(epsilon * N), exact."""
         return math.floor(self.epsilon * n_scenarios)
 
     def settings(self) -> dict:
-        """The settings as the summary records them (fractions as text, e.g. "1/3")."""
+        """The settings as the summary records them (fractions as text, e.g. "1/3"). band_upper_dkk is the top of
+        SDP^CC's band per scenario; an SDP^CC summary without it comes from the earlier deficit-only rule."""
         return {"epsilon": None if self.epsilon is None else str(self.epsilon),
                 "cvar_weight": None if self.cvar_weight is None else str(self.cvar_weight),
-                "budget_slack_dkk": str(self.budget_slack)}
+                "budget_slack_dkk": str(self.budget_slack),
+                "band_upper_dkk": None if self.epsilon is None else str(self.budget_slack)}
 
 
 @dataclass
@@ -147,7 +150,7 @@ class StochasticPricing:
         self.members: list[dict[str, MemberModel]] = []   # per scenario: member (without suffix) -> its model
         self.kkt: list[MemberKKT] = []
         self.local_cost, self.grid_bill, self.payments = [], [], []   # per scenario (DKK)
-        self.allowed_deficits = None        # SDP^CC's k
+        self.allowed_violations = None      # SDP^CC's k
         self.cvar_value = None              # SDP^CVaR's eta + sum phi s / (1 - alpha)
         self.first_solution_time_s = None
 
@@ -173,7 +176,7 @@ class StochasticPricing:
         self._set_objective()
         self._add_budget_balance()
         if self.config.epsilon is not None:
-            self._add_deficit_chance_constraint()
+            self._add_budget_chance_constraint()
 
         self.m.setParam("MIPGap", MIP_GAP)
         self.m.setParam("Threads", THREADS)
@@ -245,18 +248,21 @@ class StochasticPricing:
             self.m.addLConstr(budget >= -delta, name="budget_balance_in_expectation_lower")
             self.m.addLConstr(budget <= delta, name="budget_balance_in_expectation_upper")
 
-    def _add_deficit_chance_constraint(self) -> None:
-        """SDP^CC: z_y = 0 forces scenario y's budget to at least -BUDGET_TOL + COST_CHECK_TOL; at most k of the z_y
-        are 1. A deficit is a budget below -BUDGET_TOL, in the training check as in the replays; the margin covers the
-        difference between the model's budget and the one rebuilt from the schedules (at most COST_CHECK_TOL)."""
+    def _add_budget_chance_constraint(self) -> None:
+        """SDP^CC: z_y = 0 keeps scenario y's budget inside the band [-BUDGET_TOL, delta]; at most k of the z_y are 1.
+        A deficit is a budget below -BUDGET_TOL and a surplus one above delta + BUDGET_TOL, in the training check as in
+        the replays; the margin covers the difference between the model's budget and the one rebuilt from the
+        schedules (at most COST_CHECK_TOL). One binary serves both sides: no budget lies below and above the band."""
         n = len(self.scenarios)
-        self.allowed_deficits = self.config.allowed_deficits(n)
-        z = self.m.addVars(n, vtype=GRB.BINARY, name="deficit_allowed")
+        delta = float(self.config.budget_slack)
+        self.allowed_violations = self.config.allowed_violations(n)
+        z = self.m.addVars(n, vtype=GRB.BINARY, name="outside_band")
         for k in range(n):
-            self.m.addGenConstrIndicator(z[k], False,
-                                         self.payments[k] - self.grid_bill[k] >= -BUDGET_TOL + COST_CHECK_TOL,
-                                         name=f"no_deficit[{k}]")
-        self.m.addLConstr(z.sum() <= self.allowed_deficits, name="deficit_count")
+            budget = self.payments[k] - self.grid_bill[k]
+            self.m.addGenConstrIndicator(z[k], False, budget >= -BUDGET_TOL + COST_CHECK_TOL, name=f"no_deficit[{k}]")
+            self.m.addGenConstrIndicator(z[k], False, budget <= delta + BUDGET_TOL - COST_CHECK_TOL,
+                                         name=f"no_surplus[{k}]")
+        self.m.addLConstr(z.sum() <= self.allowed_violations, name="band_count")
 
     def solve(self) -> StochasticResult:
         def first_solution(model, where):   # the time to the first solution, also when the run ends at the time limit
@@ -317,9 +323,11 @@ class StochasticPricing:
             "max_complementarity_residual": max(kkt.complementarity_residual() for kkt in self.kkt),
             "max_strong_duality_residual": max(kkt.strong_duality_residual() for kkt in self.kkt),
         }
-        deficit_count = int(np.sum(budgets < -BUDGET_TOL))   # the same rule as the replays
+        # Training scenarios with a deficit, and with a surplus above the slack: the replays' rules at delta = 2 DKK
+        deficit_count = int(np.sum(budgets < -BUDGET_TOL))
+        surplus_count = int(np.sum(budgets > delta + BUDGET_TOL))
         if self.config.epsilon is not None:
-            checks["deficit_count_excess"] = max(deficit_count - self.allowed_deficits, 0)
+            checks["violation_count_excess"] = max(deficit_count + surplus_count - self.allowed_violations, 0)
         failed = [name for name, value in checks.items() if not abs(value) <= COST_CHECK_TOL]
         # -bound bounds the expected cost only when the objective is the expected cost (also SDP^CVaR at lambda = 0,
         # or at N = 1, where CVaR is the cost); with bounded battery duals it belongs to the restricted model only
@@ -330,7 +338,7 @@ class StochasticPricing:
             "model": self.config.name,
             "policy_key": self.config.key,
             **self.config.settings(),
-            "allowed_deficits": self.allowed_deficits,
+            "allowed_violations": self.allowed_violations,
             "cvar_alpha": None if weight is None else CVAR_ALPHA,
             "bound_battery_duals": restricted,
             "n_scenarios": len(self.scenarios),
@@ -353,6 +361,7 @@ class StochasticPricing:
             "manager_budget": manager_budget,
             "worst_manager_budget": float(budgets.min()),
             "deficit_count": deficit_count,   # training scenarios with a budget below -BUDGET_TOL
+            "surplus_count": surplus_count,   # training scenarios with a budget above delta + BUDGET_TOL
             "energy_above_cap": float(phi @ scenarios["energy_above_cap"].to_numpy(dtype=float)),   # kWh
             "cvar": training_cvar,            # CVaR95 of the training costs: the worst scenario's cost for N <= 20
             "risk_objective": risk_objective,
@@ -431,10 +440,11 @@ def print_stochastic(result: StochasticResult) -> None:
     print(f"  expected total cost {s['total_cost']:.4f} DKK (lower bound "
           f"{s['cost_lower_bound'] if s['cost_lower_bound'] is None else round(s['cost_lower_bound'], 4)})")
     print(f"  expected budget {s['manager_budget']:.2e} DKK (allowed ±{s['budget_slack_dkk']} DKK; worst scenario "
-          f"{s['worst_manager_budget']:.4f} DKK, {s['deficit_count']} scenario(s) in deficit), "
-          f"expected energy above the cap {s['energy_above_cap']:.4f} kWh")
+          f"{s['worst_manager_budget']:.4f} DKK, {s['deficit_count']} scenario(s) in deficit, {s['surplus_count']} "
+          f"above +{s['budget_slack_dkk']} DKK), expected energy above the cap {s['energy_above_cap']:.4f} kWh")
     if s["epsilon"] is not None:
-        print(f"  epsilon {s['epsilon']}: at most {s['allowed_deficits']} training scenario(s) in deficit")
+        print(f"  epsilon {s['epsilon']}: at most {s['allowed_violations']} training scenario(s) outside "
+              f"[-{BUDGET_TOL:g}, {s['budget_slack_dkk']}] DKK")
     if s["cvar_weight"] is not None:
         print(f"  lambda {s['cvar_weight']}: risk objective {s['risk_objective']:.4f} DKK, CVaR95 {s['cvar']:.4f} DKK "
               f"(model above the rebuilt value by {s['cvar_epigraph_slack']:.2e} DKK)")
@@ -443,7 +453,7 @@ def print_stochastic(result: StochasticResult) -> None:
     verdict = "all passed" if s["training_checks_ok"] else f"FAILED: {s['training_checks_failed']}"
     print(f"  training checks (each at most {COST_CHECK_TOL:g} DKK): {verdict}")
     for name in ("max_cost_residual", "budget_check", "objective_check", "max_grid_bill_gap",
-                 "max_complementarity_residual", "max_strong_duality_residual", "deficit_count_excess"):
+                 "max_complementarity_residual", "max_strong_duality_residual", "violation_count_excess"):
         if name in s:
             print(f"    {name:30s}{s[name]: .2e}")
     columns = ["scenario", "total_cost", "local_cost", "grid_bill", "payments", "manager_budget", "penalty_cost",

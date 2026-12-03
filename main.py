@@ -23,7 +23,7 @@
                                                          --time_limit and --mip_focus set the solver
     python main.py --question question3_sdp_cc --n_scenarios 3 --epsilon 1/3
                                                          SDP^CC: as SDP, and at most floor(epsilon * N) training
-                                                         scenarios with a budget deficit
+                                                         scenarios with a budget deficit or a surplus above the slack
     python main.py --question question3_sdp_cvar --n_scenarios 3 --cvar_weight 1/2
                                                          SDP^CVaR: as SDP, minimising (1 - lambda) * expected cost +
                                                          lambda * CVaR95 of the training costs
@@ -587,7 +587,8 @@ def main() -> int:
                              "(feasible solutions first)")
     parser.add_argument("--epsilon", type=fraction,
                         help="question3_sdp_cc (required, also with --replay): the share of training scenarios that "
-                             "may have a budget deficit, an exact fraction in [0, 1], e.g. 1/3")
+                             "may end with a budget deficit or a surplus above the slack, an exact fraction in "
+                             "[0, 1], e.g. 1/3")
     parser.add_argument("--cvar_weight", type=fraction,
                         help="question3_sdp_cvar (required, also with --replay): the weight lambda of CVaR95 in the "
                              "objective, an exact fraction in [0, 1], e.g. 1/2")

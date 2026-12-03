@@ -40,7 +40,7 @@ Run from the repository root. The defaults are the base case: community `base`, 
 | §3.3: SDP, stochastic dynamic pricing on 3 scenarios, budget balanced on average within ±2 DKK (at most 10 min) | `python main.py --question question3_sdp --n_scenarios 3` |
 | §3.3: SDP with exact budget balance on average | `python main.py --question question3_sdp --n_scenarios 3 --budget_slack 0` |
 | §3.3: SDP on 1 scenario: reproduces DP^det with exact balance, lies between C and DP^det with the slack (validation) | `python main.py --question question3_sdp --n_scenarios 1`, with or without `--budget_slack 0` |
-| §3.4: SDP^CC, at most a share ε of the training scenarios with a budget deficit | `python main.py --question question3_sdp_cc --n_scenarios 3 --epsilon 1/3` |
+| §3.4: SDP^CC, at most a share ε of the training scenarios with a budget deficit or a surplus above 2 DKK | `python main.py --question question3_sdp_cc --n_scenarios 3 --epsilon 1/3` |
 | §3.4: SDP^CVaR, expected cost and CVaR95 weighted by λ | `python main.py --question question3_sdp_cvar --n_scenarios 3 --cvar_weight 1/2` |
 | §3.2–3.4: replay a policy's prices on its training scenarios | `python main.py --replay question3_sdp --n_scenarios 3`; the same with `question3_dp_det`, and with the options of the run, e.g. `--replay question3_sdp_cc --n_scenarios 3 --epsilon 1/3` |
 | §3.2–3.4: replay a policy's prices on 100 unseen scenarios | the same with `--replay_set out_of_sample`, e.g. `python main.py --replay question3_dp_det --replay_set out_of_sample` |
@@ -94,7 +94,9 @@ The three SDP models are one model with settings. In all three the members' paym
 over the training scenarios, within ±δ DKK. δ is the global parameter `BUDGET_BALANCE_SLACK_DKK` in
 `src/models/config.py`: 2 DKK, about 1 % of the daily grid bill. Only Question 3 reads it; Question 2 keeps exact
 balance. `--budget_slack` sets δ for one run, and `--budget_slack 0` is exact balance.
-- **SDP^CC** adds that at most ⌊εN⌋ training scenarios may end with a budget deficit (a budget below −0.01 DKK).
+- **SDP^CC** adds that at most ⌊εN⌋ training scenarios may end outside the band [−0.01, δ] DKK: with a budget
+  deficit (below −0.01 DKK), or with a surplus above δ. The members then neither leave the manager short nor
+  overpay by more than δ, except in those scenarios.
 - **SDP^CVaR** minimises (1 − λ) · expected cost + λ · CVaR95 of the training scenarios' costs. With N ≤ 20 equally
   likely scenarios, CVaR95 is the cost of the costliest scenario.
 - ε and λ are exact fractions in [0, 1], such as `1/3` or `0.5`, so ⌊εN⌋ is exact.
@@ -126,8 +128,8 @@ Outputs:
 - `replay_in_sample*.csv` go to the SDP model's folder, and for DP^det to `results/Q3/DP_det/d1_N<n>/`.
   `replay_out_of_sample*.csv` go next to the policy's prices, in `results/Q3/DP_det/d1/` or
   `results/Q3/<SDP folder>/d1_N<n>/`. Each replay gives one row per scenario and outcome, one row per member, and a
-  summary (expected cost, quantiles, CVaR95, budget deficits, cap exceedance, members worse off than with no
-  contract).
+  summary (expected cost, quantiles, CVaR95, budget deficits and surpluses above 2 DKK, cap exceedance, members
+  worse off than with no contract).
 
 ## Code
 
@@ -150,7 +152,7 @@ does. The input data in `data/` is used unchanged; its formats are described in 
   (`gurobi_version` in their `summary.csv`). `--time_limit` (default 600 s) and `--mip_focus` (0 or 1, default 0)
   change them. They start from saved prices (see Question 3 above), so run `question3_dp_det` first; without a start
   they solve from nothing. The size grows linearly with N: 8,536 variables and 3,008 SOS1 pairs at N = 1, 25,560 and
-  9,024 at N = 3. A budget slack above 0 adds one constraint. SDP^CC adds one binary and one indicator constraint
+  9,024 at N = 3. A budget slack above 0 adds one constraint. SDP^CC adds one binary and two indicator constraints
   per scenario, plus one constraint on their count; SDP^CVaR one variable and one constraint per scenario, plus one
   variable.
 - SDP solve times on d1, with exact budget balance (`--budget_slack 0`):
@@ -162,7 +164,7 @@ does. The input data in `data/` is used unchanged; its formats are described in 
     these 5 scenarios, so they give no starting point. `results/Q3/SDP/d1_N5/summary.csv` records only the status.
 - The `summary.csv` of an SDP model holds its training checks (`training_checks_ok`): every member's schedule is
   optimal for it, the expected budget lies within ±δ, and the solver's objective and grid bill match the values
-  rebuilt from the schedules. SDP^CC also checks the number of training scenarios in deficit. For SDP^CVaR the
+  rebuilt from the schedules. SDP^CC also checks the number of training scenarios outside its band. For SDP^CVaR the
   solver's risk objective may lie above the rebuilt one at a time-limit solution (`cvar_epigraph_slack`), never below.
   The replay refuses prices whose checks failed. Every replay records `price_id`, a short fingerprint of the prices it
   used.

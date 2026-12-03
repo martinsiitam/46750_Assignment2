@@ -31,7 +31,7 @@ import pandas as pd
 from gurobipy import GRB
 
 from src.data_loader import CommunityData, InputData
-from src.models.config import DT, OPTIMAL_COST_TOL
+from src.models.config import BUDGET_BALANCE_SLACK_DKK, DT, OPTIMAL_COST_TOL
 from src.models.dispatch import CommunityDispatch, solve
 from src.models.member import MemberModel
 from src.q3_scenarios import BUDGET_TOL, COST_CHECK_TOL, price_id, scenario_community, scenario_metrics
@@ -196,10 +196,11 @@ def summary_table(scenario_rows: pd.DataFrame, member_rows: pd.DataFrame, replay
             "expected_energy_cost": expected(s["energy_cost"]),
             "expected_tariff_cost": expected(s["tariff_cost"]),
             "expected_penalty_cost": expected(s["penalty_cost"]),
-            # The manager's budget (DKK; below zero is a deficit)
+            # The manager's budget (DKK; below zero is a deficit, above the slack a surplus, the same for every policy)
             "expected_manager_budget": expected(budget),
             "deficit_frequency": expected(budget < -BUDGET_TOL),
             "expected_deficit": expected(np.maximum(-budget, 0.0)),
+            "surplus_frequency": expected(budget > BUDGET_BALANCE_SLACK_DKK + BUDGET_TOL),
             # The cap
             "exceedance_frequency": expected(s["hours_above_cap"] > 0),
             "expected_energy_above_cap": expected(s["energy_above_cap"]),             # kWh
