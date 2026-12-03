@@ -37,10 +37,13 @@ Run from the repository root. The defaults are the base case: community `base`, 
 | §2: the pricing steps against R, I and C (about 15 min) | `python main.py --question question2_compare` |
 | §2: the pricing steps along the cap factor f (about 25 min) | `python main.py --question question2_sweep_cap` |
 | §3.2: DP^det, the deterministic baseline (DP^BB at θ = 1) | `python main.py --question question3_dp_det` |
-| §3.3: SDP, stochastic dynamic pricing on 3 scenarios (about 10 min) | `python main.py --question question3_sdp --n_scenarios 3` |
-| §3.3: SDP on 1 scenario reproduces DP^det (validation) | `python main.py --question question3_sdp --n_scenarios 1` |
-| §3.2–3.3: replay a policy's prices on its 3 training scenarios | `python main.py --replay question3_sdp --n_scenarios 3`, and the same with `question3_dp_det` |
-| §3.2–3.3: replay a policy's prices on 100 unseen scenarios | `python main.py --replay question3_dp_det --replay_set out_of_sample`; `python main.py --replay question3_sdp --n_scenarios 3 --replay_set out_of_sample` |
+| §3.3: SDP, stochastic dynamic pricing on 3 scenarios, budget balanced on average within ±2 DKK (at most 10 min) | `python main.py --question question3_sdp --n_scenarios 3` |
+| §3.3: SDP with exact budget balance on average | `python main.py --question question3_sdp --n_scenarios 3 --budget_slack 0` |
+| §3.3: SDP on 1 scenario: reproduces DP^det with exact balance, lies between C and DP^det with the slack (validation) | `python main.py --question question3_sdp --n_scenarios 1`, with or without `--budget_slack 0` |
+| §3.4: SDP^CC, at most a share ε of the training scenarios with a budget deficit | `python main.py --question question3_sdp_cc --n_scenarios 3 --epsilon 1/3` |
+| §3.4: SDP^CVaR, expected cost and CVaR95 weighted by λ | `python main.py --question question3_sdp_cvar --n_scenarios 3 --cvar_weight 1/2` |
+| §3.2–3.4: replay a policy's prices on its training scenarios | `python main.py --replay question3_sdp --n_scenarios 3`; the same with `question3_dp_det`, and with the options of the run, e.g. `--replay question3_sdp_cc --n_scenarios 3 --epsilon 1/3` |
+| §3.2–3.4: replay a policy's prices on 100 unseen scenarios | the same with `--replay_set out_of_sample`, e.g. `python main.py --replay question3_dp_det --replay_set out_of_sample` |
 | Validation | `python main.py --question validate_q1` / `validate_q2` |
 
 The analysis of the individual members uses one day per question: day 1 for Question 1 and day 7 for Question 2.
@@ -73,18 +76,40 @@ DP^det of Question 3 goes to `results/Q3/DP_det/<day>/`, with the same files as 
 
 Units: kWh (Δt = 1 h) and DKK. Costs are positive.
 
-### Question 3: scenarios and replays
+### Question 3: scenarios, SDP models and replays
 
-Question 3 uses day d1. A scenario scales every member's demand profile by its own factor θ in [0.8, 1.2], drawn by
-the generator given with the assignment (`src/scenario_generation.py`). All scenarios of a set are equally likely.
-- **Training (in-sample) sets:** seed 1, with N = 1 (θ = 1, the expected preferences), 3 or 5 scenarios. The sets
-  are nested: N = 3 is the first three scenarios of N = 5.
+Question 3 uses day d1. In a scenario every member gets its own θ in [0.8, 1.2], drawn by the generator given with
+the assignment (`src/scenario_generation.py`). θ is an exponent on the member's hourly reference factor ρ_t in [0, 1]:
+the reference load becomes the maximum load times ρ_t^θ. The daily minimum energy and the hourly load bounds follow
+the new reference load. All scenarios of a set are equally likely.
+- **Training (in-sample) sets:** seed 1, with N = 1 (θ = 1, the expected preferences) to 5 scenarios. The sets are
+  nested: N = 3 is the first three scenarios of N = 5.
 - **Unseen (out-of-sample) set:** seed 2, 100 scenarios, the same for every policy.
 - **The scenarios used** are saved in `results/Q3/scenarios/d1/`, one row per scenario and member, with θ and the
-  24 hourly reference loads: `in_sample_N1.csv` (the SDP validation), `in_sample_N3.csv` (SDP's training set and
-  both policies' in-sample replays), `in_sample_N5.csv` (DP^det's replay on 5 scenarios and the SDP run without a
-  solution) and `out_of_sample.csv` (both out-of-sample replays). Each file records the NumPy version, because the
-  draws come from NumPy's Beta generator.
+  24 hourly reference loads: `in_sample_N<n>.csv` for every training set used (N = 1 is the SDP validation) and
+  `out_of_sample.csv` for the unseen set. Each file records the NumPy version, because the draws come from NumPy's
+  Beta generator.
+
+The three SDP models are one model with settings. In all three the members' payments cover the grid bill on average
+over the training scenarios, within ±δ DKK. δ is the global parameter `BUDGET_BALANCE_SLACK_DKK` in
+`src/models/config.py`: 2 DKK, about 1 % of the daily grid bill. Only Question 3 reads it; Question 2 keeps exact
+balance. `--budget_slack` sets δ for one run, and `--budget_slack 0` is exact balance.
+- **SDP^CC** adds that at most ⌊εN⌋ training scenarios may end with a budget deficit (a budget below −0.01 DKK).
+- **SDP^CVaR** minimises (1 − λ) · expected cost + λ · CVaR95 of the training scenarios' costs. With N ≤ 20 equally
+  likely scenarios, CVaR95 is the cost of the costliest scenario.
+- ε and λ are exact fractions in [0, 1], such as `1/3` or `0.5`, so ⌊εN⌋ is exact.
+- **Folders:** the settings name the folder, e.g. `SDP` (exact balance), `SDP_slack2`, `SDP_CC_eps1of3_slack2`,
+  `SDP_CVaR_lam1of2_slack2`. A replay takes the same options as the run, and refuses a folder whose summary holds
+  other settings or another training set, or whose `hourly.csv` holds other prices than the ones its summary
+  validated (`price_id`).
+- **Starts:** base SDP starts from DP^det's saved prices. SDP^CC and SDP^CVaR start from base SDP's prices at the
+  same N and δ when those are saved and passed their checks, otherwise from DP^det's. The summary records the start.
+- **Validation:** at N = 1 the run checks its proven cost interval and saves the verdict as `baseline_check`; only
+  "passed" can be replayed. With exact balance the model is DP^det, so its interval must overlap DP^det's proven
+  interval (DP^det solved to optimality). With the slack it relaxes DP^det, so its cost may be lower: its interval
+  must overlap [C's cost, DP^det's cost].
+- **Exit status:** an SDP run exits with 1 when it finds no solution, when a training check fails, or when an N = 1
+  run does not pass its baseline check; with 0 only for prices that can be replayed.
 
 A replay (`--replay`) solves nothing new for the manager. It takes a policy's saved prices and, in every scenario,
 lets every member react to them. A member often has several equally cheap schedules, so two outcomes are reported:
@@ -93,12 +118,16 @@ lets every member react to them. A member often has several equally cheap schedu
   assume.
 
 Outputs:
-- `results/Q3/SDP/d1_N<n>/`: `summary.csv` (status, MIP gap, expected cost, its lower bound and the training checks),
-  `hourly.csv` (the posted prices), `scenarios.csv` and `members.csv` (every training scenario and member).
-- `replay_in_sample*.csv` go to `results/Q3/<model>/d1_N<n>/`. `replay_out_of_sample*.csv` go next to the policy's
-  prices, in `results/Q3/DP_det/d1/` or `results/Q3/SDP/d1_N<n>/`. Each replay gives one row per scenario and
-  outcome, one row per member, and a summary (expected cost, quantiles, CVaR95, budget deficits, cap exceedance,
-  members worse off than with no contract).
+- `results/Q3/<SDP folder>/d1_N<n>/`: `summary.csv` (settings, status, MIP gap, expected cost, time to the first
+  solution, start and training checks), `hourly.csv` (the posted prices), `scenarios.csv` and `members.csv` (every
+  training scenario and member), and `gurobi.log` (the solver's log). `cost_lower_bound` is a lower bound on the
+  expected cost; for SDP^CVaR with λ > 0 and N > 1 it is empty, because the solver's bound (`objective_bound`) then
+  bounds the mix of expected cost and CVaR95, not the expected cost.
+- `replay_in_sample*.csv` go to the SDP model's folder, and for DP^det to `results/Q3/DP_det/d1_N<n>/`.
+  `replay_out_of_sample*.csv` go next to the policy's prices, in `results/Q3/DP_det/d1/` or
+  `results/Q3/<SDP folder>/d1_N<n>/`. Each replay gives one row per scenario and outcome, one row per member, and a
+  summary (expected cost, quantiles, CVaR95, budget deficits, cap exceedance, members worse off than with no
+  contract).
 
 ## Code
 
@@ -117,19 +146,24 @@ does. The input data in `data/` is used unchanged; its formats are described in 
   (`solve_time_s` 6,511 s); a fresh run stops at 600 s and can return a different schedule.
 - DP^det (Question 3) is DP^BB on the same data, so its `total_cost` equals that of `results/Q2/DP_BB/<day>/`
   within the MIP gap; its prices and schedule may differ, because they are not unique.
-- SDP (Question 3) is a MILP with the same solver settings as Question 2 and Gurobi 13.0.1 (`gurobi_version` in its
-  `summary.csv`). `--time_limit` (default 600 s) and `--mip_focus` (0 or 1, default 0) change them. It starts from
-  DP^det's saved prices, so run `question3_dp_det` first; without them it starts from nothing. Its size grows
-  linearly with N: 8,536 variables and 3,008 SOS1 pairs at N = 1, 25,560 and 9,024 at N = 3.
-- SDP solve times on d1:
+- SDP, SDP^CC and SDP^CVaR (Question 3) are MILPs with the same solver settings as Question 2 and Gurobi 13.0.1
+  (`gurobi_version` in their `summary.csv`). `--time_limit` (default 600 s) and `--mip_focus` (0 or 1, default 0)
+  change them. They start from saved prices (see Question 3 above), so run `question3_dp_det` first; without a start
+  they solve from nothing. The size grows linearly with N: 8,536 variables and 3,008 SOS1 pairs at N = 1, 25,560 and
+  9,024 at N = 3. A budget slack above 0 adds one constraint. SDP^CC adds one binary and one indicator constraint
+  per scenario, plus one constraint on their count; SDP^CVaR one variable and one constraint per scenario, plus one
+  variable.
+- SDP solve times on d1, with exact budget balance (`--budget_slack 0`):
   - N = 1: 0.3 s. It returns DP^det's prices and cost, because the start is already optimal.
   - N = 3: stopped at the 600 s time limit with a MIP gap of 0.25% (cost 368.36 DKK, lower bound 367.43 DKK). For
     its first 7.5 minutes it shared the computer with another solve, so a fresh run can end with a smaller gap and
     other prices.
   - N = 5: no solution within 600 s, with MIPFocus 0 or 1. DP^det's prices cannot balance the budget on average over
     these 5 scenarios, so they give no starting point. `results/Q3/SDP/d1_N5/summary.csv` records only the status.
-- SDP's `summary.csv` holds its training checks (`training_checks_ok`): every member's schedule is optimal for it, the
-  budget balances on average, and the solver's objective and grid bill match the values rebuilt from the schedules.
+- The `summary.csv` of an SDP model holds its training checks (`training_checks_ok`): every member's schedule is
+  optimal for it, the expected budget lies within ±δ, and the solver's objective and grid bill match the values
+  rebuilt from the schedules. SDP^CC also checks the number of training scenarios in deficit. For SDP^CVaR the
+  solver's risk objective may lie above the rebuilt one at a time-limit solution (`cvar_epigraph_slack`), never below.
   The replay refuses prices whose checks failed. Every replay records `price_id`, a short fingerprint of the prices it
   used.
 - A replay takes about 0.2 s per scenario (22 s for the 100 unseen scenarios). Its member problems are linear and

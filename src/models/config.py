@@ -25,6 +25,7 @@ CAP_TOL_KW = 1e-4            # kW: an import counts as "above the cap" only when
 CAP_BINDING_TOL_KW = 1e-6    # kW: the import below the cap counts as "at the cap" when it is this close to it
 PRICE_DIFF_TOL = 1e-4        # DKK/kWh: a posted price counts as different from C's when the gap exceeds this
 OPTIMAL_COST_TOL = 1e-8      # DKK: slack on a member's optimal cost when its other optimal schedules are searched
+BUDGET_BALANCE_SLACK_DKK = 2.0   # DKK: Question 3 only, the expected budget may lie within ± this; Q2 keeps exact balance
 
 
 @dataclass(frozen=True)

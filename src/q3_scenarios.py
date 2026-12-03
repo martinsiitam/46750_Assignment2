@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -154,23 +155,53 @@ def read_posted_prices(hourly_csv: Path) -> np.ndarray:
     return prices
 
 
-def policy_problems(summary_csv: Path, deterministic: bool) -> list[str]:
+def policy_problems(summary_csv: Path, deterministic: bool, settings: dict | None = None,
+                    n_scenarios: int | None = None) -> list[str]:
     """Why a saved policy's prices may not be replayed; an empty list when they may.
 
-    A status with a solution is not enough. SDP's summary must also show that its training checks passed
-    (training_checks_ok). DP^det's summary (written by Q2's code) has no such verdict, so its saved budget, grid-bill
-    and KKT checks are compared with COST_CHECK_TOL here."""
+    A status with a solution is not enough, and the prices in hourly.csv next to the summary must be the ones it
+    validated.
+    - An SDP-family summary must show that its training checks passed (training_checks_ok), hold the requested
+      settings (epsilon, cvar_weight, budget_slack_dkk, as StochasticConfig.settings gives them; a summary written
+      before the budget slack existed counts as slack 0) and, when n_scenarios is given, the training set of that size
+      and IN_SAMPLE_SEED. At N = 1 it must have passed its check against DP^det (baseline_check). The price_id of
+      hourly.csv must equal the summary's.
+    - DP^det's summary (written by Q2's code) has no such verdict and no price_id, so its saved budget, grid-bill and
+      KKT checks are compared with COST_CHECK_TOL here, and its hourly.csv must reproduce the saved payments: in every
+      hour payments = internal_price * DT * (import - export), and their sum the summary's payments."""
     if not Path(summary_csv).exists():
         return [f"{summary_csv} does not exist"]
     summary = pd.read_csv(summary_csv, index_col=0)["value"]
+    hourly_csv = Path(summary_csv).with_name("hourly.csv")
     status = summary.get("status")
     if status not in (OPTIMAL, TIME_LIMIT):
         return [f"status {status!r}: the run has no solution"]
     if not deterministic:
+        problems = []
+        for field, wanted in (settings or {}).items():
+            saved = summary.get(field, "0" if field == "budget_slack_dkk" else None)
+            saved = None if pd.isna(saved) else Fraction(str(saved))
+            if saved != (None if wanted is None else Fraction(wanted)):
+                problems.append(f"{field} is {saved} in the summary, not {wanted}")
+        n_saved, seed_saved = int(summary.get("n_scenarios")), int(summary.get("in_sample_seed"))
+        if n_scenarios is not None and (n_saved, seed_saved) != (n_scenarios, IN_SAMPLE_SEED):
+            problems.append(f"the summary was trained on {n_saved} scenarios of seed {seed_saved}, not {n_scenarios} "
+                            f"of seed {IN_SAMPLE_SEED}")
         if str(summary.get("training_checks_ok")) != "True":
-            return [f"training checks failed: {summary.get('training_checks_failed')}"]
-        return []
+            problems.append(f"training checks failed: {summary.get('training_checks_failed')}")
+        if n_saved == 1 and summary.get("baseline_check") != "passed":
+            problems.append(f"baseline check against DP^det: {summary.get('baseline_check')}, not passed")
+        try:
+            saved_id = price_id(read_posted_prices(hourly_csv))
+            if saved_id != summary.get("price_id"):
+                problems.append(f"the prices in hourly.csv (price_id {saved_id}) are not the ones the summary "
+                                f"validated (price_id {summary.get('price_id')})")
+        except (OSError, ValueError) as err:
+            problems.append(str(err))
+        return problems
     try:
+        hourly = pd.read_csv(hourly_csv, index_col="hour")
+        payments = hourly["internal_price"] * DT * (hourly["import"] - hourly["export"])
         checks = {
             "|manager_budget|": abs(float(summary["manager_budget"])),
             "|manager_budget_from_net_demand|": abs(float(summary["manager_budget_from_net_demand"])),
@@ -178,9 +209,14 @@ def policy_problems(summary_csv: Path, deterministic: bool) -> list[str]:
                                                            - float(summary["grid_bill_from_net_demand"])),
             "max_complementarity_residual": float(summary["max_complementarity_residual"]),
             "max_strong_duality_residual": float(summary["max_strong_duality_residual"]),
+            # The prices in hourly.csv are the validated ones
+            "max |hourly payments - price * net import|": float((hourly["payments"] - payments).abs().max()),
+            "|sum of hourly payments - payments|": abs(float(hourly["payments"].sum()) - float(summary["payments"])),
         }
     except KeyError as err:
-        return [f"{summary_csv} has no {err.args[0]}"]
+        return [f"{summary_csv} or its hourly.csv has no {err.args[0]}"]
+    except (OSError, ValueError) as err:
+        return [str(err)]
     # "not value <= tol" also catches a missing value (NaN)
     return [f"{name} = {value:.2e} is above {COST_CHECK_TOL:g} DKK" for name, value in checks.items()
             if not value <= COST_CHECK_TOL]

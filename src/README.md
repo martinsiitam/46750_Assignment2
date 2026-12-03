@@ -16,7 +16,9 @@ in the main [README](../README.md).
 | DP^BB,IR | Dynamic pricing, balanced budget, nobody worse off | As DP^BB, and with one price for all, no member pays more than with no contract |
 | DP^BB,IR-fee | Dynamic pricing, balanced budget, member fees | As DP^BB, plus a fixed daily fee or rebate per member so that nobody is worse off |
 | DP^det | Dynamic pricing, balanced budget, expected preferences | DP^BB solved at the members' expected preferences (θ = 1); Question 3 evaluates its prices on scenarios |
-| SDP | Stochastic dynamic pricing | One set of hourly prices for N equally likely scenarios of the members' preferences: the members react in every scenario, the expected cost is minimised and the budget balances on average |
+| SDP | Stochastic dynamic pricing | One set of hourly prices for N equally likely scenarios of the members' preferences: the members react in every scenario, the expected cost is minimised and the budget balances on average, within ±2 DKK (exactly with `--budget_slack 0`) |
+| SDP^CC | Stochastic dynamic pricing, few deficits | As SDP, and at most a share ε of the training scenarios may end with a budget deficit |
+| SDP^CVaR | Stochastic dynamic pricing, risk-averse | As SDP, but the cost to minimise mixes the expected cost with the cost of the costliest scenarios (CVaR95), with weight λ |
 
 The code and the CSV files use the short names; the figures use the plain names.
 
@@ -26,7 +28,8 @@ The code and the CSV files use the short names; the figures use the plain names.
 
 - `config.py`: the settings that turn the one community model into R, I or C: how the members are metered, whether
   there is a contract, which tariffs apply and how tight the cap is. Also the constants that all files share
-  (the time step and the tolerances).
+  (the time step and the tolerances), and the budget slack of Question 3's SDP models (`BUDGET_BALANCE_SLACK_DKK`),
+  which only Question 3 reads.
 - `member.py`: one member's household: its flexible demand, solar panel and battery, and the discomfort cost of
   moving demand away from what the member wants. Every model builds its 16 members from this file, so the members
   are the same in all models.
@@ -46,11 +49,14 @@ The code and the CSV files use the short names; the figures use the plain names.
 - `deterministic_pricing.py`: Question 3. The deterministic baseline DP^det: the DP^BB model of `pricing.py`,
   solved at the members' expected preferences (every profile scaling parameter at its mean, 1). That is the community
   as loaded, so the file only names the variant. Its prices are the baseline the stochastic models are compared with.
-- `stochastic_pricing.py`: Question 3. SDP: the manager posts one set of hourly prices before knowing which scenario
-  happens. Every scenario gets its own copy of the members, their optimality conditions (from `member_kkt.py`), the
-  community meter and the exact grid bill. The manager minimises the expected community cost, and the members'
-  payments cover the grid bill on average over the scenarios. After the solve it rebuilds every scenario from the
-  schedules and checks the solution against the solver's values (`training_checks_ok` in the summary).
+- `stochastic_pricing.py`: Question 3. SDP and its variants SDP^CC and SDP^CVaR, one model with settings. The manager
+  posts one set of hourly prices before knowing which scenario happens. Every scenario gets its own copy of the
+  members, their optimality conditions (from `member_kkt.py`), the community meter and the exact grid bill. The
+  manager minimises the expected community cost, and the members' payments cover the grid bill on average over the
+  scenarios, within a small slack. SDP^CC limits the number of training scenarios with a deficit; SDP^CVaR puts the
+  cost of the costliest scenarios into the objective. After the solve it rebuilds every scenario from the schedules
+  and checks the solution against the solver's values (`training_checks_ok` in the summary). At N = 1 it also checks
+  the result against DP^det (`baseline_check`).
 
 **Experiments and checks**
 
@@ -63,7 +69,9 @@ The code and the CSV files use the short names; the figures use the plain names.
   and C; and does the same for a range of caps.
 - `q3_scenarios.py`: Question 3. Draws the scenario sets (fixed seeds), turns a scenario into the members of that
   scenario, saves the scenarios used, and computes the results of one scenario from the members' schedules: the
-  costs, the manager's budget, the import above the cap, and every member's cost against no contract.
+  costs, the manager's budget, the import above the cap, and every member's cost against no contract. It also
+  decides whether a policy's saved prices may be replayed: their checks passed, their settings and training set are
+  the ones asked for, and the saved prices are the ones the checks were made on.
 - `q3_replay.py`: Question 3. Replays a policy's saved prices on a scenario set: in every scenario every member
   reacts to the prices, once on its own (it changes its demand as little as possible among its cheapest schedules)
   and once coordinated (the cheapest schedules best for the community). Summarises the results over the set:

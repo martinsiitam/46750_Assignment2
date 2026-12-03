@@ -146,7 +146,7 @@ def replay(community: CommunityData, posted_price, scenarios: list[dict], set_na
     return pd.DataFrame(scenario_rows), pd.DataFrame(member_rows)
 
 
-def _quantile(values: np.ndarray, probabilities: np.ndarray, q: float) -> float:
+def quantile(values: np.ndarray, probabilities: np.ndarray, q: float) -> float:
     """Empirical (inverted CDF) quantile: the smallest value whose cumulative probability reaches q."""
     order = np.argsort(values, kind="stable")
     cumulative = np.cumsum(probabilities[order])
@@ -154,7 +154,7 @@ def _quantile(values: np.ndarray, probabilities: np.ndarray, q: float) -> float:
     return float(values[order][index])
 
 
-def _cvar(values: np.ndarray, probabilities: np.ndarray, alpha: float = 0.95) -> float:
+def cvar(values: np.ndarray, probabilities: np.ndarray, alpha: float = 0.95) -> float:
     """The expected value of the costliest (1 - alpha) of the probability mass, with a fraction of the last scenario."""
     tail = 1.0 - alpha
     remaining, total = tail, 0.0
@@ -187,10 +187,10 @@ def summary_table(scenario_rows: pd.DataFrame, member_rows: pd.DataFrame, replay
             "price_id": s["price_id"].iloc[0],
             # Total cost (DKK)
             "expected_total_cost": expected(cost),
-            "total_cost_p5": _quantile(cost, p, 0.05),
-            "total_cost_p50": _quantile(cost, p, 0.50),
-            "total_cost_p95": _quantile(cost, p, 0.95),
-            "total_cost_cvar95": _cvar(cost, p),
+            "total_cost_p5": quantile(cost, p, 0.05),
+            "total_cost_p50": quantile(cost, p, 0.50),
+            "total_cost_p95": quantile(cost, p, 0.95),
+            "total_cost_cvar95": cvar(cost, p),
             # Its components (DKK)
             "expected_local_cost": expected(s["local_cost"]),
             "expected_energy_cost": expected(s["energy_cost"]),
