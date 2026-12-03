@@ -3,6 +3,6 @@ model,SDP
 status,no solution in time
 n_scenarios,5
 in_sample_seed,1
-time_limit_s,600
-mip_focus,0
-elapsed_s,600.7010302001145
+time_limit_s,600.0
+mip_focus,1
+elapsed_s,601.1895785001107
