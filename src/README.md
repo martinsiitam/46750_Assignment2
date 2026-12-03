@@ -98,7 +98,7 @@ The code and the CSV files use the short names; the figures use the plain names.
 - `q3_plotting.py`: the Question 3 figures, drawn from the tables of `q3_compare.py`: base SDP against the number
   of training scenarios, the expected cost against the risk each variant hedges, and the cost on the unseen
   scenarios of every policy. The SDP models share one colour (teal) and differ by marker shape; DP^det keeps its
-  colour.
+  colour. Own choice gets panels of its own, because its costs lie about 100 DKK above the coordinated ones.
 
 **Given with the assignment (used unchanged)**
 

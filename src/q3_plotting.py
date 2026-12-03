@@ -1,14 +1,17 @@
 """Question 3 figures (python main.py --q3_compare --n_scenarios <n> --visuals), drawn from the tables of
 src/q3_compare.py, so a figure never shows a number that the CSV files do not hold.
 
-    n_study                expected cost and the budget outside its band against the number of training scenarios
+    n_study                expected cost and the budget outside its band against the number of training scenarios,
+                           with the cost under own choice in a panel of its own
     sensitivity_N<n>       expected cost against the risk each variant hedges, on the training scenarios and on the
-                           unseen ones
+                           unseen ones, coordinated; and the cost against CVaR95 under own choice
     cost_distribution_N<n> the total cost per unseen scenario of every policy, under both tie-breaks
 
 The SDP models are one model with settings, so they share one colour (teal); the variants differ by marker shape
 (SDP a circle, SDP^CC a square, SDP^CVaR a triangle), and their settings are written next to them. DP^det keeps its
-colour from the earlier figures. The titles say what is shown; the findings belong in the report's captions.
+colour from the earlier figures. Own choice gets panels of its own: its costs lie about 100 DKK above the coordinated
+ones, which on a shared axis would flatten the few DKK between the policies. The titles say what is shown; the
+findings belong in the report's captions.
 """
 from __future__ import annotations
 
@@ -84,15 +87,16 @@ def _solver_cell(status, mip_gap, solve_time_s=None, note=None) -> str:
     return NO_SOLUTION_CELL if isinstance(status, str) else "-"
 
 
-def _table_and_two_panels(width: float, table_rows: int, panel_height: float, sharey: bool = False):
-    """A table across the top and two panels side by side under it (_new_figure stacks its panels)."""
+def _table_and_panels(width: float, table_rows: int, panel_height: float, n_panels: int = 2, sharey: bool = False):
+    """A table across the top and n_panels panels side by side under it (_new_figure stacks its panels)."""
     _style()
     table_height = 0.28 * (table_rows + 2)   # as in _new_figure: the header takes two lines
     fig = plt.figure(figsize=(width, table_height + panel_height + 0.9), layout="constrained")
-    grid = fig.add_gridspec(2, 2, height_ratios=[table_height, panel_height])
-    left = fig.add_subplot(grid[1, 0])
-    right = fig.add_subplot(grid[1, 1], sharey=left if sharey else None)
-    return fig, fig.add_subplot(grid[0, :]), (left, right)
+    grid = fig.add_gridspec(2, n_panels, height_ratios=[table_height, panel_height])
+    panels = [fig.add_subplot(grid[1, 0])]
+    for col in range(1, n_panels):
+        panels.append(fig.add_subplot(grid[1, col], sharey=panels[0] if sharey else None))
+    return fig, fig.add_subplot(grid[0, :]), panels
 
 
 def _stage(table: pd.DataFrame, key: str, stage: str, tie_break: str | None = None):
@@ -107,7 +111,8 @@ def plot_n_study(n_study: pd.DataFrame) -> plt.Figure:
     """Base SDP within ±2 DKK against the number of training scenarios N: expected cost, the share of scenarios with a
     deficit, and with a surplus above the slack, on the training scenarios (solid) and on the unseen ones (dashed,
     coordinated). DP^det on the same draws (its in-sample replay, solid) and on the unseen ones (dashed) is the
-    reference. N = 1 (theta = 1) is the validation, apart from the study. The exact-balance runs are in the table."""
+    reference. The unseen cost under own choice (dotted) has a panel of its own; its share in deficit is in the table.
+    N = 1 (theta = 1) is the validation, apart from the study. The exact-balance runs are in the table."""
     relaxed = n_study[n_study["policy_key"] == "SDP_slack2"].sort_values("n_scenarios")
     exact = n_study[n_study["policy_key"] == "SDP"].sort_values("n_scenarios")
     det = n_study[n_study["policy_key"] == "DP_det"].iloc[0]
@@ -119,20 +124,25 @@ def plot_n_study(n_study: pd.DataFrame) -> plt.Figure:
 
     status = (lambda r: _solver_cell(r["status"], r["mip_gap"], r["solve_time_s"], r["note"]))
     first = (lambda r: "-" if pd.isna(r["first_solution_time_s"]) else f"{float(r['first_solution_time_s']):.1f} s")
+    in_deficit = (lambda r: "-" if pd.isna(r["out_own_deficit_frequency"])
+                  else f"{float(r['out_own_deficit_frequency']):.2f}")
     rows = [["Within ±2 DKK"] + cells(relaxed, status),
             ["  first solution after"] + cells(relaxed, first),
+            ["  own choice: in deficit"] + cells(relaxed, in_deficit),
             ["Exact balance"] + cells(exact, status)]
-    fig, table_ax, (ax_cost, ax_deficit, ax_surplus) = _new_figure(9, [2.6, 1.6, 1.6], table_rows=len(rows))
-    _table(table_ax, [""] + [f"N = {n}" for n in sizes], rows, ["", "", ""])
-    _recolor_cells(table_ax, [SDP_COLOR, INK_2, SDP_COLOR])
+    fig, table_ax, (ax_cost, ax_own, ax_deficit, ax_surplus) = _new_figure(9, [2.4, 1.9, 1.5, 1.5],
+                                                                           table_rows=len(rows))
+    _table(table_ax, [""] + [f"N = {n}" for n in sizes], rows, [""] * len(rows))
+    _recolor_cells(table_ax, [SDP_COLOR, INK_2, INK_2, SDP_COLOR])
 
     det_color = MODEL_COLORS["DP^det"]
     panels = ((ax_cost, "training_cost", "out_coordinated_cost", "dp_det_in_sample_coordinated_cost",
-               "Expected total cost", "DKK"),
+               "Expected total cost, coordinated", "DKK"),
               (ax_deficit, "training_deficit_frequency", "out_coordinated_deficit_frequency",
-               "dp_det_in_sample_deficit_frequency", "Budget deficit (below -0.01 DKK)", "Share of scenarios"),
+               "dp_det_in_sample_deficit_frequency", "Budget deficit (below -0.01 DKK), coordinated",
+               "Share of scenarios"),
               (ax_surplus, "training_surplus_frequency", "out_coordinated_surplus_frequency",
-               "dp_det_in_sample_surplus_frequency", "Budget surplus above 2 DKK", "Share of scenarios"))
+               "dp_det_in_sample_surplus_frequency", "Budget surplus above 2 DKK, coordinated", "Share of scenarios"))
     for ax, training, unseen, det_inside, title, unit in panels:
         # N = 1 is drawn on its own, so that no line crosses from the validation into the study
         inside = relaxed[relaxed[det_inside].notna()]
@@ -146,14 +156,24 @@ def plot_n_study(n_study: pd.DataFrame) -> plt.Figure:
             for part in (solved[solved["n_scenarios"] == 1], solved[solved["n_scenarios"] >= 2]):
                 ax.plot(part["n_scenarios"], part[column].astype(float), style, marker="o", ms=5, color=SDP_COLOR,
                         zorder=3)
-        ax.axvline(1.5, color=INK_3, lw=0.8)
         ax.set_title(title, loc="left", color=INK_2)
         ax.set_ylabel(unit)
         if ax is not ax_cost:
             ax.set_ylim(-0.05, 1.05)
+    # Own choice on its own axis: its costs lie about 100 DKK above the coordinated ones
+    solved = relaxed[relaxed["out_own_cost"].notna()]
+    for part in (solved[solved["n_scenarios"] == 1], solved[solved["n_scenarios"] >= 2]):
+        ax_own.plot(part["n_scenarios"], part["out_own_cost"].astype(float), ":", marker="o", ms=5, color=SDP_COLOR,
+                    zorder=3)
+    if pd.notna(det["out_own_cost"]):
+        ax_own.axhline(float(det["out_own_cost"]), color=det_color, ls=":", lw=1.5, zorder=1)
+    ax_own.set_title("Expected total cost, own choice: every member chooses alone", loc="left", color=INK_2)
+    ax_own.set_ylabel("DKK")
+    for ax in (ax_cost, ax_own, ax_deficit, ax_surplus):
+        ax.axvline(1.5, color=INK_3, lw=0.8)
     ax_cost.text(1.0, 0.97, "validation", transform=ax_cost.get_xaxis_transform(), ha="center", va="top",
                  fontsize=8, color=INK_2)
-    for ax in (ax_cost, ax_deficit):
+    for ax in (ax_cost, ax_own, ax_deficit):
         ax.tick_params(labelbottom=False)
     ax_surplus.set_xticks(sizes)
     ax_surplus.set_xlim(min(sizes) - 0.4, max(sizes) + 0.4)
@@ -162,13 +182,17 @@ def plot_n_study(n_study: pd.DataFrame) -> plt.Figure:
     handles = [Line2D([], [], color=SDP_COLOR, marker="o", ms=5, label="Within ±2 DKK: on the N training scenarios"),
                Line2D([], [], color=SDP_COLOR, marker="o", ms=5, ls="--",
                       label="Within ±2 DKK: on 100 unseen scenarios, coordinated"),
+               Line2D([], [], color=SDP_COLOR, marker="o", ms=5, ls=":",
+                      label="Within ±2 DKK: on 100 unseen scenarios, own choice"),
                Line2D([], [], color="none", label="* CPU shared with another solve for 7.5 to 8 min"),
                Line2D([], [], color=det_color, marker="D", ms=6, lw=1.5,
                       label=f"{MODEL_NAMES['DP^det']}:\nits prices on the same N training scenarios"),
                Line2D([], [], color=det_color, ls="--", lw=1.5,
-                      label=f"{MODEL_NAMES['DP^det']}:\non 100 unseen scenarios, coordinated")]
+                      label=f"{MODEL_NAMES['DP^det']}:\non 100 unseen scenarios, coordinated"),
+               Line2D([], [], color=det_color, ls=":", lw=1.5,
+                      label=f"{MODEL_NAMES['DP^det']}:\non 100 unseen scenarios, own choice")]
     if n_study["note"].isna().all():
-        handles.pop(2)
+        handles.pop(3)
     fig.legend(handles=handles, loc="outside lower center", ncol=2, fontsize=8)
     fig.suptitle("Stochastic dynamic pricing against the number of training scenarios", x=0.01, ha="left",
                  fontweight="bold")
@@ -189,37 +213,47 @@ def _short_target(info) -> str:
 
 def plot_sensitivity(table: pd.DataFrame, n: int) -> plt.Figure:
     """Every policy within ±2 DKK and DP^det at N training scenarios: its expected cost against the risk a variant
-    hedges, (a) the share of scenarios outside the budget band and (b) CVaR95 of the cost. Hollow: on the training
-    scenarios (DP^det: its prices replayed on the same draws, coordinated); filled: on the 100 unseen scenarios
-    (coordinated); a thin line joins the two points of one policy."""
+    hedges, coordinated: (a) the share of scenarios outside the budget band and (b) CVaR95 of the cost; and (c) the
+    cost against CVaR95 under own choice (outside the band it is 1 for every policy). Hollow: on the training
+    scenarios (coordinated: the SDP models' own schedules, DP^det's prices replayed on the same draws; own choice:
+    every policy's prices replayed on them); filled: on the 100 unseen scenarios; a thin line joins the two points of
+    one policy."""
     keys = [key for key, rows in table.groupby("policy_key", sort=False)
             if rows["model"].iloc[0] == "DP^det" or str(rows["budget_slack_dkk"].iloc[0]) != "0"]
     points = []
     for key in keys:
         info = table[table["policy_key"] == key].iloc[0]
-        inside = _stage(table, key, IN_SAMPLE, COORDINATED) if info["model"] == "DP^det" else _stage(table, key, TRAINING)
-        points.append((info, inside, _stage(table, key, OUT_OF_SAMPLE, COORDINATED)))
+        det = info["model"] == "DP^det"   # DP^det has no training schedules of its own: its in-sample replay
+        trained = _stage(table, key, IN_SAMPLE, COORDINATED) if det else _stage(table, key, TRAINING)
+        inside = {COORDINATED: trained, OWN_CHOICE: _stage(table, key, IN_SAMPLE, OWN_CHOICE)}
+        unseen = {tie_break: _stage(table, key, OUT_OF_SAMPLE, tie_break) for tie_break in (COORDINATED, OWN_CHOICE)}
+        points.append((info, inside, unseen))
 
     rows = [[policy_name(info), _short_target(info), _solver_cell(info["status"], info["mip_gap"])]
             for info, _, _ in points]
-    fig, table_ax, (ax_band, ax_tail) = _table_and_two_panels(11, len(rows), 3.5)
+    fig, table_ax, (ax_band, ax_tail, ax_own) = _table_and_panels(14, len(rows), 3.6, n_panels=3)
     _table(table_ax, ["Policy", "Target on the training scenarios", "Solver"], rows, [""] * len(rows), fontsize=8)
     _recolor_cells(table_ax, [_color(info["model"]) for info, _, _ in points])
 
     def band(s):
         return float(s["deficit_frequency"]) + float(s["surplus_frequency"])
 
-    panels = ((ax_band, "SDP^CC", band, "ε = 1"),
-              (ax_tail, "SDP^CVaR", lambda s: float(s["total_cost_cvar95"]), "λ = 0"))
-    for ax, variant, x_of, base_label in panels:
+    def tail(s):
+        return float(s["total_cost_cvar95"])
+
+    panels = ((ax_band, "SDP^CC", COORDINATED, band, "ε = 1"),
+              (ax_tail, "SDP^CVaR", COORDINATED, tail, "λ = 0"),
+              (ax_own, "SDP^CVaR", OWN_CHOICE, tail, "λ = 0"))
+    for ax, variant, tie_break, x_of, base_label in panels:
         for info, inside, unseen in points:
-            if info["model"] not in ("DP^det", "SDP", variant) or inside is None:
+            start, end = inside[tie_break], unseen[tie_break]
+            if info["model"] not in ("DP^det", "SDP", variant) or start is None:
                 continue
             color, marker = _color(info["model"]), MARKERS[info["model"]]
-            xs, ys = [x_of(inside)], [float(inside["expected_total_cost"])]
-            if unseen is not None:
-                xs.append(x_of(unseen))
-                ys.append(float(unseen["expected_total_cost"]))
+            xs, ys = [x_of(start)], [float(start["expected_total_cost"])]
+            if end is not None:
+                xs.append(x_of(end))
+                ys.append(float(end["expected_total_cost"]))
             ax.plot(xs, ys, color=color, lw=0.8, zorder=1)
             ax.plot(xs[0], ys[0], marker=marker, ms=8, mfc="white", mec=color, mew=1.5, ls="none", zorder=3)
             if len(xs) > 1:
@@ -236,18 +270,18 @@ def plot_sensitivity(table: pd.DataFrame, n: int) -> plt.Figure:
         ax_band.text(k / n, 1.0, f"{k}/{n}", transform=ax_band.get_xaxis_transform(), ha="center", va="bottom",
                      fontsize=7.5, color=INK_3)
     ax_band.set_xlim(-0.05, 1.05)
-    ax_band.set_xlabel("Share of scenarios with a deficit (below -0.01 DKK) or a surplus above 2 DKK")
-    ax_band.set_title("(a) Few budget violations: cost against the budget outside its band", loc="left",
-                      color=INK_2, pad=14)
-    ax_tail.set_xlabel("CVaR95 of the total cost: the mean of the costliest 5 % (DKK)")
-    ax_tail.set_title("(b) Risk-averse: cost against the costliest scenarios", loc="left", color=INK_2, pad=14)
+    ax_band.set_xlabel("Share of scenarios with a deficit (below -0.01 DKK)\nor a surplus above 2 DKK")
+    ax_band.set_title("(a) Few budget violations, coordinated", loc="left", color=INK_2, pad=14)
+    for ax, title in ((ax_tail, "(b) Risk-averse, coordinated"),
+                      (ax_own, "(c) Risk-averse, own choice: every member chooses alone")):
+        ax.set_xlabel("CVaR95 of the total cost:\nthe mean of the costliest 5 % (DKK)")
+        ax.set_title(title, loc="left", color=INK_2, pad=14)
     handles = [Line2D([], [], color=_color(model), marker=MARKERS[model], ls="none", ms=8,
                       label=MODEL_NAMES["DP^det"] if model == "DP^det" else FAMILY_NAMES[model])
                for model in MARKERS]
     handles += [Line2D([], [], color=INK_2, marker="o", mfc="white", ls="none", ms=8,
                        label=f"Hollow: on the {n} training scenarios"),
-                Line2D([], [], color=INK_2, marker="o", ls="none", ms=8,
-                       label="Filled: on 100 unseen scenarios, coordinated")]
+                Line2D([], [], color=INK_2, marker="o", ls="none", ms=8, label="Filled: on 100 unseen scenarios")]
     fig.legend(handles=handles, loc="outside lower center", ncol=3, fontsize=8)
     fig.suptitle(f"Expected cost against the risk each variant hedges, N = {n} training scenarios",
                  x=0.01, ha="left", fontweight="bold")
@@ -269,7 +303,7 @@ def plot_cost_distribution(table: pd.DataFrame, n: int) -> plt.Figure:
             s = _stage(table, key, OUT_OF_SAMPLE, tie_break)
             cells += ["-", "-"] if s is None else [f"{s['expected_total_cost']:.2f}", f"{s['total_cost_cvar95']:.2f}"]
         rows.append(cells)
-    fig, table_ax, (ax_coord, ax_own) = _table_and_two_panels(11, len(rows), 0.75 * len(keys) + 1.0, sharey=True)
+    fig, table_ax, (ax_coord, ax_own) = _table_and_panels(11, len(rows), 0.75 * len(keys) + 1.0, sharey=True)
     _table(table_ax, ["Policy", "Mean, coordinated\n(DKK)", "CVaR95, coordinated\n(DKK)",
                       "Mean, own choice\n(DKK)", "CVaR95, own choice\n(DKK)"], rows, [""] * len(rows), fontsize=8)
     _recolor_cells(table_ax, [_color(info["model"]) for info in infos])
