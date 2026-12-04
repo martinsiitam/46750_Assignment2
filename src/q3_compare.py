@@ -206,7 +206,7 @@ def policy_table(policies: list[Policy]) -> pd.DataFrame:
         weight = None if config is None else config.cvar_weight
         if weight is not None:   # SDP^CVaR's own objective on every stage
             stages["risk_objective"] = ((1 - float(weight)) * stages["expected_total_cost"]
-                                        + float(weight) * stages["total_cost_cvar95"])
+                                        + float(weight) * stages["total_cost_cvar5"])
         frames.append(stages.assign(**info))
     table = pd.concat(frames, ignore_index=True)
     first = list(info) + ["stage", "tie_break"]
@@ -325,7 +325,7 @@ def print_comparison(result: Comparison) -> None:
     """Per policy: the training outcome, then the out-of-sample results under both tie-breaks; then what is left out."""
     print(f"\nQuestion 3 policies at N = {result.n} (out-of-sample: {N_OUT_OF_SAMPLE} unseen scenarios)")
     header = (f"{'policy':28s}{'status':>12s}{'gap':>9s}{'train cost':>11s} | {'tie-break':12s}{'cost':>8s}"
-              f"{'CVaR95':>8s}{'budget':>9s}{'deficit':>8s}{'surplus':>8s}")
+              f"{'CVaR5':>8s}{'budget':>9s}{'deficit':>8s}{'surplus':>8s}")
     print(header)
     for policy in result.policies:
         training = _stage(policy, TRAINING)
@@ -339,7 +339,7 @@ def print_comparison(result: Comparison) -> None:
             if out is None:
                 continue
             print((start if lines == 0 else " " * len(start)) +
-                  f"{tie_break:12s}{out.expected_total_cost:8.2f}{out.total_cost_cvar95:8.2f}"
+                  f"{tie_break:12s}{out.expected_total_cost:8.2f}{out.total_cost_cvar5:8.2f}"
                   f"{out.expected_manager_budget:9.2f}{out.deficit_frequency:8.2f}{out.surplus_frequency:8.2f}")
             lines += 1
         if lines == 0:

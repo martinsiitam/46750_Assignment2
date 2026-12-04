@@ -4,7 +4,7 @@ src/q3_compare.py, so a figure never shows a number that the CSV files do not ho
     n_study                expected cost and the budget outside its band against the number of training scenarios,
                            with the cost under own choice in a panel of its own
     sensitivity_N<n>       expected cost against the risk each variant hedges, on the training scenarios and on the
-                           unseen ones, coordinated; and the cost against CVaR95 under own choice
+                           unseen ones, coordinated; and the cost against CVaR5 under own choice
     cost_distribution_N<n> the total cost per unseen scenario of every policy, under both tie-breaks
 
 The SDP models are one model with settings, so they share one colour (teal); the variants differ by marker shape
@@ -213,8 +213,8 @@ def _short_target(info) -> str:
 
 def plot_sensitivity(table: pd.DataFrame, n: int) -> plt.Figure:
     """Every policy within ±2 DKK and DP^det at N training scenarios: its expected cost against the risk a variant
-    hedges, coordinated: (a) the share of scenarios outside the budget band and (b) CVaR95 of the cost; and (c) the
-    cost against CVaR95 under own choice (outside the band it is 1 for every policy). Hollow: on the training
+    hedges, coordinated: (a) the share of scenarios outside the budget band and (b) CVaR5 of the cost; and (c) the
+    cost against CVaR5 under own choice (outside the band it is 1 for every policy). Hollow: on the training
     scenarios (coordinated: the SDP models' own schedules, DP^det's prices replayed on the same draws; own choice:
     every policy's prices replayed on them); filled: on the 100 unseen scenarios; a thin line joins the two points of
     one policy."""
@@ -239,7 +239,7 @@ def plot_sensitivity(table: pd.DataFrame, n: int) -> plt.Figure:
         return float(s["deficit_frequency"]) + float(s["surplus_frequency"])
 
     def tail(s):
-        return float(s["total_cost_cvar95"])
+        return float(s["total_cost_cvar5"])
 
     panels = ((ax_band, "SDP^CC", COORDINATED, band, "ε = 1"),
               (ax_tail, "SDP^CVaR", COORDINATED, tail, "λ = 0"),
@@ -274,7 +274,7 @@ def plot_sensitivity(table: pd.DataFrame, n: int) -> plt.Figure:
     ax_band.set_title("(a) Few budget violations, coordinated", loc="left", color=INK_2, pad=14)
     for ax, title in ((ax_tail, "(b) Risk-averse, coordinated"),
                       (ax_own, "(c) Risk-averse, own choice: every member chooses alone")):
-        ax.set_xlabel("CVaR95 of the total cost:\nthe mean of the costliest 5 % (DKK)")
+        ax.set_xlabel("CVaR5 of the total cost:\nthe mean of the costliest 5 % (DKK)")
         ax.set_title(title, loc="left", color=INK_2, pad=14)
     handles = [Line2D([], [], color=_color(model), marker=MARKERS[model], ls="none", ms=8,
                       label=MODEL_NAMES["DP^det"] if model == "DP^det" else FAMILY_NAMES[model])
@@ -291,7 +291,7 @@ def plot_sensitivity(table: pd.DataFrame, n: int) -> plt.Figure:
 # ---------------------------------------------------------------------------------------------------- distribution
 def plot_cost_distribution(table: pd.DataFrame, n: int) -> plt.Figure:
     """The total cost of every policy on the 100 unseen scenarios: a box from p25 to p75, whiskers from p5 to p95,
-    the median (line), the mean (circle) and CVaR95 (star), coordinated and with every member choosing alone. The
+    the median (line), the mean (circle) and CVaR5 (star), coordinated and with every member choosing alone. The
     exact-balance runs are hollow. The policy names sit above their rows, so the table spans the figure."""
     unseen = table[table["stage"] == OUT_OF_SAMPLE]
     keys = list(dict.fromkeys(unseen["policy_key"]))
@@ -301,11 +301,11 @@ def plot_cost_distribution(table: pd.DataFrame, n: int) -> plt.Figure:
         cells = [policy_name(info)]
         for tie_break in (COORDINATED, OWN_CHOICE):
             s = _stage(table, key, OUT_OF_SAMPLE, tie_break)
-            cells += ["-", "-"] if s is None else [f"{s['expected_total_cost']:.2f}", f"{s['total_cost_cvar95']:.2f}"]
+            cells += ["-", "-"] if s is None else [f"{s['expected_total_cost']:.2f}", f"{s['total_cost_cvar5']:.2f}"]
         rows.append(cells)
     fig, table_ax, (ax_coord, ax_own) = _table_and_panels(11, len(rows), 0.75 * len(keys) + 1.0, sharey=True)
-    _table(table_ax, ["Policy", "Mean, coordinated\n(DKK)", "CVaR95, coordinated\n(DKK)",
-                      "Mean, own choice\n(DKK)", "CVaR95, own choice\n(DKK)"], rows, [""] * len(rows), fontsize=8)
+    _table(table_ax, ["Policy", "Mean, coordinated\n(DKK)", "CVaR5, coordinated\n(DKK)",
+                      "Mean, own choice\n(DKK)", "CVaR5, own choice\n(DKK)"], rows, [""] * len(rows), fontsize=8)
     _recolor_cells(table_ax, [_color(info["model"]) for info in infos])
     for ax, tie_break, title in ((ax_coord, COORDINATED, "Coordinated: the members' best schedules for the community"),
                                  (ax_own, OWN_CHOICE, "Own choice: every member chooses alone")):
@@ -323,7 +323,7 @@ def plot_cost_distribution(table: pd.DataFrame, n: int) -> plt.Figure:
                                    zorder=2))
             ax.plot([s["total_cost_p50"]] * 2, [y - 0.2, y + 0.2], color=color, lw=2.5, zorder=3)
             ax.plot(s["expected_total_cost"], y, "o", ms=5, mfc="white", mec=INK, mew=1.2, zorder=4)
-            ax.plot(s["total_cost_cvar95"], y, "*", ms=9, color=INK, zorder=4)
+            ax.plot(s["total_cost_cvar5"], y, "*", ms=9, color=INK, zorder=4)
         ax.set_title(title, loc="left", color=INK_2)
         ax.set_xlabel("Total cost per scenario (DKK)")
         ax.grid(axis="y", visible=False)
@@ -334,7 +334,7 @@ def plot_cost_distribution(table: pd.DataFrame, n: int) -> plt.Figure:
                Rectangle((0, 0), 1, 1, facecolor=to_rgba(INK_2, 0.3), edgecolor=INK_2, label="25 % to 75 %"),
                Line2D([], [], color=INK_2, lw=2.5, label="Median"),
                Line2D([], [], color=INK, marker="o", mfc="white", ls="none", ms=5, label="Mean"),
-               Line2D([], [], color=INK, marker="*", ls="none", ms=9, label="CVaR95: mean of the costliest 5 %")]
+               Line2D([], [], color=INK, marker="*", ls="none", ms=9, label="CVaR5: mean of the costliest 5 %")]
     fig.legend(handles=handles, loc="outside lower center", ncol=5)
     fig.suptitle(f"Total cost on 100 unseen scenarios, policies trained on N = {n} scenarios",
                  x=0.01, ha="left", fontweight="bold")
