@@ -138,7 +138,7 @@ def plot_n_study(n_study: pd.DataFrame) -> plt.Figure:
     panels = ((ax_cost, "training_cost", "out_coordinated_cost", "dp_det_in_sample_coordinated_cost",
                "Expected total cost, coordinated", "DKK"),
               (ax_deficit, "training_deficit_frequency", "out_coordinated_deficit_frequency",
-               "dp_det_in_sample_deficit_frequency", "Budget deficit (below -0.01 DKK), coordinated",
+               "dp_det_in_sample_deficit_frequency", "Budget deficit below 2 DKK, coordinated",
                "Share of scenarios"),
               (ax_surplus, "training_surplus_frequency", "out_coordinated_surplus_frequency",
                "dp_det_in_sample_surplus_frequency", "Budget surplus above 2 DKK, coordinated", "Share of scenarios"))
@@ -266,7 +266,7 @@ def plot_sensitivity(table: pd.DataFrame, n: int) -> plt.Figure:
         ax_band.text(k / n, 1.0, f"{k}/{n}", transform=ax_band.get_xaxis_transform(), ha="center", va="bottom",
                      fontsize=7.5, color=INK_3)
     ax_band.set_xlim(-0.05, 1.05)
-    ax_band.set_xlabel("Share of scenarios with a deficit (below -0.01 DKK)\nor a surplus above 2 DKK")
+    ax_band.set_xlabel("Share of scenarios with a deficit below 2 DKK\nor a surplus above 2 DKK")
     ax_band.set_title("(a) Few budget violations, coordinated", loc="left", color=INK_2, pad=14)
     for ax, title in ((ax_tail, "(b) Risk-averse, coordinated"),
                       (ax_own, "(c) Risk-averse, own choice: every member chooses alone")):
