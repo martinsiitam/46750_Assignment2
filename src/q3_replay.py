@@ -154,9 +154,9 @@ def quantile(values: np.ndarray, probabilities: np.ndarray, q: float) -> float:
     return float(values[order][index])
 
 
-def cvar(values: np.ndarray, probabilities: np.ndarray, alpha: float = 0.95) -> float:
-    """The expected value of the costliest (1 - alpha) of the probability mass, with a fraction of the last scenario."""
-    tail = 1.0 - alpha
+def cvar(values: np.ndarray, probabilities: np.ndarray, alpha: float = 0.05) -> float:
+    """The expected value of the costliest (alpha) of the probability mass, with a fraction of the last scenario."""
+    tail = alpha
     remaining, total = tail, 0.0
     for i in np.argsort(-values, kind="stable"):
         weight = min(probabilities[i], remaining)
@@ -192,7 +192,7 @@ def summary_table(scenario_rows: pd.DataFrame, member_rows: pd.DataFrame, replay
             "total_cost_p50": quantile(cost, p, 0.50),
             "total_cost_p75": quantile(cost, p, 0.75),
             "total_cost_p95": quantile(cost, p, 0.95),
-            "total_cost_cvar95": cvar(cost, p),
+            "total_cost_cvar5": cvar(cost, p),
             # Its components (DKK)
             "expected_local_cost": expected(s["local_cost"]),
             "expected_energy_cost": expected(s["energy_cost"]),

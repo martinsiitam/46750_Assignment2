@@ -41,7 +41,7 @@ Run from the repository root. The defaults are the base case: community `base`, 
 | §3.3: SDP with exact budget balance on average | `python main.py --question question3_sdp --n_scenarios 3 --budget_slack 0` |
 | §3.3: SDP on 1 scenario: reproduces DP^det with exact balance, lies between C and DP^det with the slack (validation) | `python main.py --question question3_sdp --n_scenarios 1`, with or without `--budget_slack 0` |
 | §3.4: SDP^CC, at most a share ε of the training scenarios with a budget deficit or a surplus above 2 DKK | `python main.py --question question3_sdp_cc --n_scenarios 3 --epsilon 1/3` |
-| §3.4: SDP^CVaR, expected cost and CVaR95 weighted by λ | `python main.py --question question3_sdp_cvar --n_scenarios 3 --cvar_weight 1/2` |
+| §3.4: SDP^CVaR, expected cost and CVaR5 weighted by λ | `python main.py --question question3_sdp_cvar --n_scenarios 3 --cvar_weight 1/2` |
 | §3.2–3.4: replay a policy's prices on its training scenarios | `python main.py --replay question3_sdp --n_scenarios 3`; the same with `question3_dp_det`, and with the options of the run, e.g. `--replay question3_sdp_cc --n_scenarios 3 --epsilon 1/3` |
 | §3.2–3.4: replay a policy's prices on 100 unseen scenarios | the same with `--replay_set out_of_sample`, e.g. `python main.py --replay question3_dp_det --replay_set out_of_sample` |
 | §3.3–3.5: every saved policy trained on 3 scenarios side by side, the N study and the three figures (solves nothing) | `python main.py --q3_compare --n_scenarios 3 --visuals` |
@@ -98,8 +98,8 @@ balance. `--budget_slack` sets δ for one run, and `--budget_slack 0` is exact b
 - **SDP^CC** adds that at most ⌊εN⌋ training scenarios may end outside the band [−0.01, δ] DKK: with a budget
   deficit (below −0.01 DKK), or with a surplus above δ. The members then neither leave the manager short nor
   overpay by more than δ, except in those scenarios.
-- **SDP^CVaR** minimises (1 − λ) · expected cost + λ · CVaR95 of the training scenarios' costs. With N ≤ 20 equally
-  likely scenarios, CVaR95 is the cost of the costliest scenario.
+- **SDP^CVaR** minimises (1 − λ) · expected cost + λ · CVaR5 of the training scenarios' costs. With N ≤ 20 equally
+  likely scenarios, CVaR5 is the cost of the costliest scenario.
 - ε and λ are exact fractions in [0, 1], such as `1/3` or `0.5`, so ⌊εN⌋ is exact.
 - **Folders:** the settings name the folder, e.g. `SDP` (exact balance), `SDP_slack2`, `SDP_CC_eps1of3_slack2`,
   `SDP_CVaR_lam1of2_slack2`. A replay takes the same options as the run, and refuses a folder whose summary holds
@@ -125,11 +125,11 @@ Outputs:
   solution, start and training checks), `hourly.csv` (the posted prices), `scenarios.csv` and `members.csv` (every
   training scenario and member), and `gurobi.log` (the solver's log). `cost_lower_bound` is a lower bound on the
   expected cost; for SDP^CVaR with λ > 0 and N > 1 it is empty, because the solver's bound (`objective_bound`) then
-  bounds the mix of expected cost and CVaR95, not the expected cost.
+  bounds the mix of expected cost and CVaR5, not the expected cost.
 - `replay_in_sample*.csv` go to the SDP model's folder, and for DP^det to `results/Q3/DP_det/d1_N<n>/`.
   `replay_out_of_sample*.csv` go next to the policy's prices, in `results/Q3/DP_det/d1/` or
   `results/Q3/<SDP folder>/d1_N<n>/`. Each replay gives one row per scenario and outcome, one row per member, and a
-  summary (expected cost, quantiles, CVaR95, budget deficits and surpluses above 2 DKK, cap exceedance, members
+  summary (expected cost, quantiles, CVaR5, budget deficits and surpluses above 2 DKK, cap exceedance, members
   worse off than with no contract).
 - `results/Q3/compare/d1/` (`--q3_compare`): `policies_N<n>.csv` (every policy trained on n scenarios: its training
   result and both replays, under both outcomes, with its target, solver status and size), `paired_N<n>.csv` (every

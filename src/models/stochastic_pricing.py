@@ -20,9 +20,9 @@ The variants are settings of the same model, one at a time (StochasticConfig):
               z_y = 0 implies -BUDGET_TOL + COST_CHECK_TOL <= payments_y - grid_bill_y <= delta + BUDGET_TOL -
               COST_CHECK_TOL (two Gurobi indicators, no big-M; the margin keeps a budget rebuilt from the schedules
               inside the band), and sum_y z_y <= k. The expected budget rule is kept.
-    SDP^CVaR  the objective becomes (1 - lambda) * E[cost] + lambda * CVaR_alpha[cost], alpha = 0.95, in its linear
+    SDP^CVaR  the objective becomes (1 - lambda) * E[cost] + lambda * CVaR_alpha[cost], alpha = 0.05, in its linear
               form: a free eta and s_y >= 0, s_y >= cost_y - eta, CVaR = eta + sum_y phi_y * s_y / (1 - alpha). With
-              N <= 20 equally likely scenarios CVaR_0.95 is the worst training scenario's cost.
+              N <= 20 equally likely scenarios CVaR_0.05 is the worst training scenario's cost.
 
 Size: every member-hour of every scenario adds a fixed number of variables, constraints and SOS1 pairs, so the model
 grows as |N| * |Y| * |T|, plus |Y| * |T| for the meters, |T| prices and one or two budget constraints. SDP^CC adds N
@@ -55,7 +55,7 @@ from src.q3_replay import best_costs, cvar
 from src.q3_scenarios import (BUDGET_TOL, COST_CHECK_TOL, IN_SAMPLE_SEED, contract_terms, price_id, scenario_community,
                               scenario_members, scenario_metrics)
 
-CVAR_ALPHA = 0.95
+CVAR_ALPHA = 0.05
 DEFAULT_BUDGET_SLACK = Fraction(str(BUDGET_BALANCE_SLACK_DKK))   # exact, e.g. 2.0 -> 2
 BASELINE_TOL_DKK = 0.01   # the N = 1 cost interval must overlap DP^det's within this
 
@@ -69,7 +69,7 @@ def fraction_key(value: Fraction) -> str:
 class StochasticConfig:
     """The settings of the stochastic pricing model. At most one variant switch is set:
         epsilon       SDP^CC: the share of training scenarios that may end outside the budget band
-        cvar_weight   SDP^CVaR: the weight lambda of CVaR95 in the objective
+        cvar_weight   SDP^CVaR: the weight lambda of CVaR5 in the objective
     budget_slack is delta in DKK (0: exact balance). All three are exact fractions, so k and the folder key are exact."""
     epsilon: Fraction | None = None
     cvar_weight: Fraction | None = None
@@ -233,7 +233,7 @@ class StochasticPricing:
         eta = self.m.addVar(lb=-GRB.INFINITY, name="cvar_eta")
         excess = self.m.addVars(len(cost), lb=0.0, name="cvar_excess")
         self.m.addConstrs((excess[k] >= cost[k] - eta for k in range(len(cost))), name="cvar_excess_def")
-        self.cvar_value = eta + gp.quicksum(p * excess[k] for k, p in enumerate(phi)) / (1 - CVAR_ALPHA)
+        self.cvar_value = eta + gp.quicksum(p * excess[k] for k, p in enumerate(phi)) / (CVAR_ALPHA)
         weight = float(self.config.cvar_weight)
         self.m.setObjective(-((1 - weight) * expected + weight * self.cvar_value), GRB.MAXIMIZE)
 
@@ -363,7 +363,7 @@ class StochasticPricing:
             "deficit_count": deficit_count,   # training scenarios with a budget below -BUDGET_TOL
             "surplus_count": surplus_count,   # training scenarios with a budget above delta + BUDGET_TOL
             "energy_above_cap": float(phi @ scenarios["energy_above_cap"].to_numpy(dtype=float)),   # kWh
-            "cvar": training_cvar,            # CVaR95 of the training costs: the worst scenario's cost for N <= 20
+            "cvar": training_cvar,            # CVaR5 of the training costs: the worst scenario's cost for N <= 20
             "risk_objective": risk_objective,
             "cvar_epigraph_slack": None if weight is None else max(objective_gap, 0.0),
             # The training checks, each at most COST_CHECK_TOL in absolute value
@@ -446,7 +446,7 @@ def print_stochastic(result: StochasticResult) -> None:
         print(f"  epsilon {s['epsilon']}: at most {s['allowed_violations']} training scenario(s) outside "
               f"[-{BUDGET_TOL:g}, {s['budget_slack_dkk']}] DKK")
     if s["cvar_weight"] is not None:
-        print(f"  lambda {s['cvar_weight']}: risk objective {s['risk_objective']:.4f} DKK, CVaR95 {s['cvar']:.4f} DKK "
+        print(f"  lambda {s['cvar_weight']}: risk objective {s['risk_objective']:.4f} DKK, CVaR5 {s['cvar']:.4f} DKK "
               f"(model above the rebuilt value by {s['cvar_epigraph_slack']:.2e} DKK)")
     print(f"  size: {s['n_vars']} variables, {s['n_constrs']} constraints, {s['n_sos']} SOS1 pairs, "
           f"{s['n_gen_constrs']} indicators")
