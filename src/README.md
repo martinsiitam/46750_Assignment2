@@ -18,7 +18,7 @@ in the main [README](../README.md).
 | DP^det | Dynamic pricing, balanced budget, expected preferences | DP^BB solved at the members' expected preferences (θ = 1); Question 3 evaluates its prices on scenarios |
 | SDP | Stochastic dynamic pricing | One set of hourly prices for N equally likely scenarios of the members' preferences: the members react in every scenario, the expected cost is minimised and the budget balances on average, within ±2 DKK (exactly with `--budget_slack 0`) |
 | SDP^CC | Stochastic dynamic pricing, few budget violations | As SDP, and at most a share ε of the training scenarios may end with a budget deficit or with a surplus above the slack |
-| SDP^CVaR | Stochastic dynamic pricing, risk-averse | As SDP, but the cost to minimise mixes the expected cost with the cost of the costliest scenarios (CVaR95), with weight λ |
+| SDP^CVaR | Stochastic dynamic pricing, risk-averse | As SDP, but the cost to minimise mixes the expected cost with the cost of the costliest scenarios (CVaR5), with weight λ |
 
 The code and the CSV files use the short names; the figures use the plain names.
 
@@ -75,7 +75,7 @@ The code and the CSV files use the short names; the figures use the plain names.
 - `q3_replay.py`: Question 3. Replays a policy's saved prices on a scenario set: in every scenario every member
   reacts to the prices, once on its own (it changes its demand as little as possible among its cheapest schedules)
   and once coordinated (the cheapest schedules best for the community). Summarises the results over the set:
-  expected cost, quantiles, CVaR95, budget deficits and surpluses, cap exceedance and members worse off.
+  expected cost, quantiles, CVaR5, budget deficits and surpluses, cap exceedance and members worse off.
 - `q3_compare.py`: Question 3. Reads every saved policy (nothing is solved) and puts them side by side: the training
   result and both replays of each, every SDP model against DP^det on the same unseen scenarios, and base SDP at every
   number of training scenarios N. It uses the replay's own summary rule, so the numbers match the replay summaries,
