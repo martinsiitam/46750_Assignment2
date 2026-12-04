@@ -95,8 +95,8 @@ The three SDP models are one model with settings. In all three the members' paym
 over the training scenarios, within ±δ DKK. δ is the global parameter `BUDGET_BALANCE_SLACK_DKK` in
 `src/models/config.py`: 2 DKK, about 1 % of the daily grid bill. Only Question 3 reads it; Question 2 keeps exact
 balance. `--budget_slack` sets δ for one run, and `--budget_slack 0` is exact balance.
-- **SDP^CC** adds that at most ⌊εN⌋ training scenarios may end outside the band [−0.01, δ] DKK: with a budget
-  deficit (below −0.01 DKK), or with a surplus above δ. The members then neither leave the manager short nor
+- **SDP^CC** adds that at most ⌊εN⌋ training scenarios may end outside the band [−δ, δ] DKK: with a budget
+  deficit bigger than δ, or with a surplus above δ. The members then neither leave the manager short  by more than -δ nor
   overpay by more than δ, except in those scenarios.
 - **SDP^CVaR** minimises (1 − λ) · expected cost + λ · CVaR5 of the training scenarios' costs. With N ≤ 20 equally
   likely scenarios, CVaR5 is the cost of the costliest scenario.
