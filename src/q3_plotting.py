@@ -47,7 +47,7 @@ def _setting(row) -> str:
     if pd.notna(row.get("epsilon")):
         parts.append(f"ε = {row['epsilon']}")
     if pd.notna(row.get("cvar_weight")):
-        parts.append(f"λ = {row['cvar_weight']}")
+        parts.append(f"β = {row['cvar_weight']}")
     if row.get("model") != "DP^det" and str(row.get("budget_slack_dkk")) == "0":
         parts.append("exact balance")
     return ", ".join(parts)
@@ -237,9 +237,9 @@ def plot_sensitivity(table: pd.DataFrame, n: int) -> plt.Figure:
     def tail(s):
         return float(s["total_cost_cvar5"])
 
-    panels = ((ax_band, "SDP^CC", COORDINATED, band, "ε = 1"),
-              (ax_tail, "SDP^CVaR", COORDINATED, tail, "λ = 0"),
-              (ax_own, "SDP^CVaR", OWN_CHOICE, tail, "λ = 0"))
+    panels = ((ax_band, "SDP^CC", COORDINATED, band, "ε = 0"),
+              (ax_tail, "SDP^CVaR", COORDINATED, tail, "β = 0"),
+              (ax_own, "SDP^CVaR", OWN_CHOICE, tail, "β = 0"))
     for ax, variant, tie_break, x_of, base_label in panels:
         for info, inside, unseen in points:
             start, end = inside[tie_break], unseen[tie_break]
