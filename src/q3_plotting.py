@@ -32,8 +32,8 @@ from src.q3_replay import COORDINATED, OWN_CHOICE
 SDP_COLOR = "#0090a8"   # teal, validated next to DP^det's plum and the red of "no solution"
 MARKERS = {"DP^det": "D", "SDP": "o", "SDP^CC": "s", "SDP^CVaR": "^"}
 FAMILY_NAMES = {"SDP": "Stochastic dynamic pricing",
-                "SDP^CC": "Stochastic dynamic pricing, few budget violations",
-                "SDP^CVaR": "Stochastic dynamic pricing, risk-averse"}
+                "SDP^CC": "Stochastic dynamic pricing, chance constraint",
+                "SDP^CVaR": "Stochastic dynamic pricing, CVaR"}
 NO_SOLUTION_CELL = "no solution in 600 s"
 
 
@@ -77,13 +77,12 @@ def _recolor_cells(ax, colors: list[str]) -> None:
             cell.set_text_props(color=EXCEED_COLOR)
 
 
-def _solver_cell(status, mip_gap, solve_time_s=None, note=None) -> str:
+def _solver_cell(status, mip_gap, solve_time_s=None) -> str:
     """How the solve ended: optimal (with its time), stopped at the time limit (with its gap) or no solution."""
-    star = "*" if isinstance(note, str) else ""
     if status == "optimal":
-        return "optimal" + ("" if solve_time_s is None else f", {float(solve_time_s):.1f} s") + star
+        return "optimal" + ("" if solve_time_s is None else f", {float(solve_time_s):.1f} s")
     if status == "time limit":
-        return f"gap {float(mip_gap):.2%} at 600 s{star}"
+        return f"gap {float(mip_gap):.2%} at 600"
     return NO_SOLUTION_CELL if isinstance(status, str) else "-"
 
 
@@ -122,7 +121,7 @@ def plot_n_study(n_study: pd.DataFrame) -> plt.Figure:
         by_n = {int(r["n_scenarios"]): r for _, r in rows.iterrows()}
         return [cell(by_n[n]) if n in by_n else "-" for n in sizes]
 
-    status = (lambda r: _solver_cell(r["status"], r["mip_gap"], r["solve_time_s"], r["note"]))
+    status = (lambda r: _solver_cell(r["status"], r["mip_gap"], r["solve_time_s"]))
     first = (lambda r: "-" if pd.isna(r["first_solution_time_s"]) else f"{float(r['first_solution_time_s']):.1f} s")
     in_deficit = (lambda r: "-" if pd.isna(r["out_own_deficit_frequency"])
                   else f"{float(r['out_own_deficit_frequency']):.2f}")
@@ -178,21 +177,18 @@ def plot_n_study(n_study: pd.DataFrame) -> plt.Figure:
     ax_surplus.set_xticks(sizes)
     ax_surplus.set_xlim(min(sizes) - 0.4, max(sizes) + 0.4)
     ax_surplus.set_xlabel("Training scenarios N (N = 1: the expected preferences, theta = 1)")
-    # Filled column by column: stochastic dynamic pricing (and the note) on the left, DP^det on the right
+    # Filled column by column: stochastic dynamic pricing on the left, DP^det on the right
     handles = [Line2D([], [], color=SDP_COLOR, marker="o", ms=5, label="Within ±2 DKK: on the N training scenarios"),
                Line2D([], [], color=SDP_COLOR, marker="o", ms=5, ls="--",
                       label="Within ±2 DKK: on 100 unseen scenarios, coordinated"),
                Line2D([], [], color=SDP_COLOR, marker="o", ms=5, ls=":",
                       label="Within ±2 DKK: on 100 unseen scenarios, own choice"),
-               Line2D([], [], color="none", label="* CPU shared with another solve for 7.5 to 8 min"),
                Line2D([], [], color=det_color, marker="D", ms=6, lw=1.5,
                       label=f"{MODEL_NAMES['DP^det']}:\nits prices on the same N training scenarios"),
                Line2D([], [], color=det_color, ls="--", lw=1.5,
                       label=f"{MODEL_NAMES['DP^det']}:\non 100 unseen scenarios, coordinated"),
                Line2D([], [], color=det_color, ls=":", lw=1.5,
                       label=f"{MODEL_NAMES['DP^det']}:\non 100 unseen scenarios, own choice")]
-    if n_study["note"].isna().all():
-        handles.pop(3)
     fig.legend(handles=handles, loc="outside lower center", ncol=2, fontsize=8)
     fig.suptitle("Stochastic dynamic pricing against the number of training scenarios", x=0.01, ha="left",
                  fontweight="bold")
@@ -291,7 +287,7 @@ def plot_sensitivity(table: pd.DataFrame, n: int) -> plt.Figure:
 # ---------------------------------------------------------------------------------------------------- distribution
 def plot_cost_distribution(table: pd.DataFrame, n: int) -> plt.Figure:
     """The total cost of every policy on the 100 unseen scenarios: a box from p25 to p75, whiskers from p5 to p95,
-    the median (line), the mean (circle) and CVaR5 (star), coordinated and with every member choosing alone. The
+    the median (line), the mean (circle) and CVaR5 , coordinated and with every member choosing alone. The
     exact-balance runs are hollow. The policy names sit above their rows, so the table spans the figure."""
     unseen = table[table["stage"] == OUT_OF_SAMPLE]
     keys = list(dict.fromkeys(unseen["policy_key"]))

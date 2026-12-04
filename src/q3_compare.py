@@ -30,8 +30,6 @@ from src.q3_scenarios import (BUDGET_TOL, IN_SAMPLE_SEED, N_OUT_OF_SAMPLE, OUT_O
 
 TRAINING, IN_SAMPLE, OUT_OF_SAMPLE = "training", "in-sample", "out-of-sample"
 # Runs whose solve times do not measure a machine of their own (from the Gurobi logs' start times)
-NOTES = {("SDP", 3): "CPU shared with another solve for the first 7.5 min",
-         ("SDP_slack2", 2): "CPU shared with another solve for the first 8 min"}
 PAIRED_COLUMNS = ("total_cost", "manager_budget", "penalty_cost", "ir_shortfall_total")
 
 
@@ -194,7 +192,7 @@ def policy_table(policies: list[Policy]) -> pd.DataFrame:
             "cost_lower_bound": policy.value("cost_lower_bound"), "solve_time_s": policy.value("solve_time_s"),
             "first_solution_time_s": policy.value("first_solution_time_s"), "start": policy.value("start"),
             "n_vars": policy.value("n_vars"), "n_constrs": policy.value("n_constrs"), "n_sos": policy.value("n_sos"),
-            "n_gen_constrs": policy.value("n_gen_constrs"), "note": NOTES.get((policy.key, policy.n)),
+            "n_gen_constrs": policy.value("n_gen_constrs"),
             "left_out": "; ".join(policy.problems + policy.missing) or None,
         }
         if not policy.stages:
@@ -256,7 +254,7 @@ def n_study_table(q3: Path, day_folder: str) -> pd.DataFrame:
                    "status": policy.value("status"), "mip_gap": policy.value("mip_gap"),
                    "cost_lower_bound": policy.value("cost_lower_bound"), "solve_time_s": policy.value("solve_time_s"),
                    "first_solution_time_s": policy.value("first_solution_time_s"),
-                   "note": NOTES.get((config.key, n)), "left_out": "; ".join(policy.problems + policy.missing) or None}
+                   "left_out": "; ".join(policy.problems + policy.missing) or None}
             training, inside = _stage(policy, TRAINING), _stage(policy, IN_SAMPLE, COORDINATED)
             det_inside = _stage(det, IN_SAMPLE, COORDINATED)
             row.update({
